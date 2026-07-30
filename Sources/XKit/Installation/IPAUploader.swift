@@ -16,7 +16,11 @@ public final class IPAUploader: Sendable {
     }
 
     private static let packagePath = URL(fileURLWithPath: "/PublicStaging")
-    private static let bufferSize = 1 << 20 // 1 MB
+    // Avoid AFC writes that fill usbmuxd's 49,152-byte USB transport frame.
+    // When a device is forwarded through usbipd/WSL, the trailing zero-length
+    // packet may be lost and iOS can coalesce the next bytes into that frame.
+    // This payload leaves ample room for the AFC and mux protocol headers.
+    private static let bufferSize = 32 * 1024
 
     public final class UploadedIPA: Sendable {
         public let uploader: IPAUploader
