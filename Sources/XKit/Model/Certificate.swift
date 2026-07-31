@@ -9,6 +9,7 @@
 import Foundation
 import X509
 import SwiftASN1
+import CXKit
 
 /// A certificate in DER format
 public struct Certificate: Codable, Sendable {
@@ -67,6 +68,28 @@ public struct Certificate: Codable, Sendable {
 
     public func wasIssuedBefore(_ other: Certificate) -> Bool {
         raw.notValidBefore < other.raw.notValidBefore
+    }
+
+    public func isValid(at date: Date = Date()) -> Bool {
+        raw.notValidBefore <= date && date < raw.notValidAfter
+    }
+
+    public func matches(privateKey: PrivateKey) throws -> Bool {
+        let certificateData = try data()
+        let result = certificateData.withUnsafeBytes { certificateBytes in
+            privateKey.data.withUnsafeBytes { privateKeyBytes in
+                certificate_matches_private_key(
+                    certificateBytes.baseAddress,
+                    certificateBytes.count,
+                    privateKeyBytes.baseAddress,
+                    privateKeyBytes.count
+                )
+            }
+        }
+        guard result >= 0 else {
+            throw Error.invalidCertificate
+        }
+        return result == 1
     }
 
     public func data() throws -> Data {

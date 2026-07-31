@@ -10,6 +10,7 @@
 #define mobileprovision_h
 
 #include <stdio.h>
+#include "keypair.h"
 
 #pragma clang assume_nonnull begin
 

@@ -22,6 +22,7 @@ public final class Mobileprovision: @unchecked Sendable {
         public let creationDate: Date
         public let expirationDate: Date
         public let devices: [String]
+        public let provisionsAllDevices: Bool
         public let certificates: [Certificate]
         public let entitlements: Entitlements
 
@@ -32,8 +33,44 @@ public final class Mobileprovision: @unchecked Sendable {
             case creationDate = "CreationDate"
             case expirationDate = "ExpirationDate"
             case devices = "ProvisionedDevices"
+            case provisionsAllDevices = "ProvisionsAllDevices"
             case certificates = "DeveloperCertificates"
             case entitlements = "Entitlements"
+        }
+
+        public init(
+            name: String,
+            uuid: String,
+            teamIdentifiers: [DeveloperServicesTeam.ID],
+            creationDate: Date,
+            expirationDate: Date,
+            devices: [String] = [],
+            provisionsAllDevices: Bool = false,
+            certificates: [Certificate],
+            entitlements: Entitlements
+        ) {
+            self.name = name
+            self.uuid = uuid
+            self.teamIdentifiers = teamIdentifiers
+            self.creationDate = creationDate
+            self.expirationDate = expirationDate
+            self.devices = devices
+            self.provisionsAllDevices = provisionsAllDevices
+            self.certificates = certificates
+            self.entitlements = entitlements
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            uuid = try container.decode(String.self, forKey: .uuid)
+            teamIdentifiers = try container.decode([DeveloperServicesTeam.ID].self, forKey: .teamIdentifiers)
+            creationDate = try container.decode(Date.self, forKey: .creationDate)
+            expirationDate = try container.decode(Date.self, forKey: .expirationDate)
+            devices = try container.decodeIfPresent([String].self, forKey: .devices) ?? []
+            provisionsAllDevices = try container.decodeIfPresent(Bool.self, forKey: .provisionsAllDevices) ?? false
+            certificates = try container.decode([Certificate].self, forKey: .certificates)
+            entitlements = try container.decode(Entitlements.self, forKey: .entitlements)
         }
     }
 
