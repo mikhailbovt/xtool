@@ -84,6 +84,14 @@ public struct PackSchema: Sendable {
             }
         }
 
+        try Self.validateCompiledAssets(in: base)
+
+        if let appIconName = base.appIconName, appIconName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw StringError("xtool.yml: appIconName cannot be empty.")
+        }
+    }
+
+    private static func validateCompiledAssets(in base: PackSchemaBase) throws {
         if let compiledAssetsPath = base.compiledAssetsPath {
             let name = URL(fileURLWithPath: compiledAssetsPath).lastPathComponent
             guard name == "Assets.car" else {
@@ -113,10 +121,6 @@ public struct PackSchema: Sendable {
             guard ext == "plist" else {
                 throw StringError("xtool.yml: compiledAssetInfoPath should have a 'plist' path extension.")
             }
-        }
-
-        if let appIconName = base.appIconName, appIconName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw StringError("xtool.yml: appIconName cannot be empty.")
         }
     }
 

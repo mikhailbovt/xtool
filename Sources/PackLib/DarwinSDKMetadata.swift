@@ -80,8 +80,7 @@ public struct DarwinSDKMetadata: Codable, Equatable, Sendable {
         let systemVersion: [String: Any]
         if let data = try? Data(contentsOf: systemVersionURL),
            let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
-           let dictionary = plist as? [String: Any]
-        {
+           let dictionary = plist as? [String: Any] {
             systemVersion = dictionary
         } else {
             systemVersion = [:]

@@ -121,7 +121,7 @@ public struct Planner: Sendable {
         return Plan(app: app, extensions: extensionProducts)
     }
 
-    // swiftlint:disable cyclomatic_complexity function_parameter_count
+    // swiftlint:disable function_parameter_count
     private func product(
         from graph: PackageGraph,
         matching name: String?,

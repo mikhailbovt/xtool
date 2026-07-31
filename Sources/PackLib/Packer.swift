@@ -140,40 +140,52 @@ public struct Packer: Sendable {
             try Task.checkCancellation()
         }
 
+        @Sendable func packResource(_ command: Plan.Resource) async throws {
+            switch command {
+            case .bundle(let package, let target):
+                try await packFile(srcName: "\(package)_\(target).bundle")
+            case .binaryTarget(let name):
+                let src = URL(fileURLWithPath: "\(name).framework/\(name)", relativeTo: binDir)
+                let magic = Data("!<arch>\n".utf8)
+                let thinMagic = Data("!<thin>\n".utf8)
+                guard let bytes = try? FileHandle(forReadingFrom: src).read(upToCount: magic.count) else {
+                    // If the binary is unavailable, it may be a static framework that SwiftPM
+                    // did not copy into the build directory, so it does not need to be packed.
+                    return
+                }
+                // If the magic matches one of these, the framework is a static archive.
+                // https://github.com/apple/llvm-project/blob/e716ff14c46490d2da6b240806c04e2beef01f40/llvm/include/llvm/Object/Archive.h#L33
+                // swiftlint:disable:previous line_length
+                if bytes != magic && bytes != thinMagic {
+                    try await packFile(
+                        srcName: "\(name).framework",
+                        dstName: "Frameworks/\(name).framework",
+                        sign: true
+                    )
+                }
+            case .library(let name):
+                try await packFile(
+                    srcName: "lib\(name).dylib",
+                    dstName: "Frameworks/lib\(name).dylib",
+                    sign: true
+                )
+            case .root(let source):
+                try await packFileToRoot(srcName: source)
+            case .compiledAssetCatalog(let source):
+                try CompiledAssetCatalog.copyOutput(
+                    from: URL(fileURLWithPath: source, isDirectory: true),
+                    to: outputURL
+                )
+                try Task.checkCancellation()
+            }
+        }
+
         // Ensure output directory is available
         try? FileManager.default.createDirectory(at: outputURL, withIntermediateDirectories: true)
 
         for command in product.resources {
             group.addTask {
-                switch command {
-                case .bundle(let package, let target):
-                    try await packFile(srcName: "\(package)_\(target).bundle")
-                case .binaryTarget(let name):
-                    let src = URL(fileURLWithPath: "\(name).framework/\(name)", relativeTo: binDir)
-                    let magic = Data("!<arch>\n".utf8)
-                    let thinMagic = Data("!<thin>\n".utf8)
-                    guard let bytes = try? FileHandle(forReadingFrom: src).read(upToCount: magic.count) else {
-                        // if we can't find the binary, it might be a static framework that SwiftPM
-                        // did not copy into the .build directory. we don't need to pack it anyway.
-                        break
-                    }
-                    // if the magic matches one of these it's a static archive; don't embed it.
-                    // https://github.com/apple/llvm-project/blob/e716ff14c46490d2da6b240806c04e2beef01f40/llvm/include/llvm/Object/Archive.h#L33
-                    // swiftlint:disable:previous line_length
-                    if bytes != magic && bytes != thinMagic {
-                        try await packFile(srcName: "\(name).framework", dstName: "Frameworks/\(name).framework", sign: true)
-                    }
-                case .library(let name):
-                    try await packFile(srcName: "lib\(name).dylib", dstName: "Frameworks/lib\(name).dylib", sign: true)
-                case .root(let source):
-                    try await packFileToRoot(srcName: source)
-                case .compiledAssetCatalog(let source):
-                    try CompiledAssetCatalog.copyOutput(
-                        from: URL(fileURLWithPath: source, isDirectory: true),
-                        to: outputURL
-                    )
-                    try Task.checkCancellation()
-                }
+                try await packResource(command)
             }
         }
         if let iconPath = product.iconPath {
