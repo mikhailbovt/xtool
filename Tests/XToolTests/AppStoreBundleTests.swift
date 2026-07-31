@@ -78,6 +78,73 @@ import XKit
     #expect(merged["CFBundleIcons"] != nil)
 }
 
+@Test func packSchemaSupportsActoolOutputDirectoryAndLegacyCatalogFile() throws {
+    let directorySchema = try PackSchema(validating: .init(
+        version: .v1,
+        bundleID: "com.example.fixture",
+        compiledAssetsDirectoryPath: "AppStoreAssets/compiled",
+        compiledAssetInfoPath: "AppStoreAssets/asset-info.plist"
+    ))
+    #expect(directorySchema.compiledAssetsDirectoryPath == "AppStoreAssets/compiled")
+    #expect(directorySchema.compiledAssetsPath == nil)
+
+    let legacySchema = try PackSchema(validating: .init(
+        version: .v1,
+        bundleID: "com.example.fixture",
+        compiledAssetsPath: "AppStoreAssets/Assets.car",
+        compiledAssetInfoPath: "AppStoreAssets/asset-info.plist"
+    ))
+    #expect(legacySchema.compiledAssetsPath == "AppStoreAssets/Assets.car")
+    #expect(legacySchema.compiledAssetsDirectoryPath == nil)
+
+    #expect(throws: (any Error).self) {
+        try PackSchema(validating: .init(
+            version: .v1,
+            bundleID: "com.example.fixture",
+            compiledAssetsPath: "AppStoreAssets/Assets.car",
+            compiledAssetsDirectoryPath: "AppStoreAssets/compiled"
+        ))
+    }
+}
+
+@Test func compiledAssetCatalogCopiesCatalogAndGeneratedIcons() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("xtool-assets-fixture-\(UUID().uuidString)", isDirectory: true)
+    let source = root.appendingPathComponent("compiled", isDirectory: true)
+    let destination = root.appendingPathComponent("Fixture.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let catalog = Data("BOMStore-fixture".utf8)
+    let icon = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01])
+    try catalog.write(to: source.appendingPathComponent("Assets.car"))
+    try icon.write(to: source.appendingPathComponent("AppIcon60x60@2x.png"))
+    try icon.write(to: source.appendingPathComponent("AppIcon76x76@2x~ipad.png"))
+
+    try CompiledAssetCatalog.copyOutput(from: source, to: destination)
+
+    #expect(try Data(contentsOf: destination.appendingPathComponent("Assets.car")) == catalog)
+    #expect(try Data(contentsOf: destination.appendingPathComponent("AppIcon60x60@2x.png")) == icon)
+    #expect(try Data(contentsOf: destination.appendingPathComponent("AppIcon76x76@2x~ipad.png")) == icon)
+}
+
+@Test func compiledAssetCatalogRejectsDirtyOutputBeforeCopying() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("xtool-assets-dirty-fixture-\(UUID().uuidString)", isDirectory: true)
+    let source = root.appendingPathComponent("compiled", isDirectory: true)
+    let destination = root.appendingPathComponent("Fixture.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try Data("BOMStore-fixture".utf8).write(to: source.appendingPathComponent("Assets.car"))
+    try Data("not an actool resource".utf8).write(to: source.appendingPathComponent("notes.txt"))
+
+    #expect(throws: (any Error).self) {
+        try CompiledAssetCatalog.copyOutput(from: source, to: destination)
+    }
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+}
+
 @Test func appStoreValidatorAcceptsShapedBundleAndWarnsForUnavailableProvenance() throws {
     let app = try makeAppFixture(
         machOSDK: (26, 5, 0),

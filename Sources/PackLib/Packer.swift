@@ -167,6 +167,12 @@ public struct Packer: Sendable {
                     try await packFile(srcName: "lib\(name).dylib", dstName: "Frameworks/lib\(name).dylib", sign: true)
                 case .root(let source):
                     try await packFileToRoot(srcName: source)
+                case .compiledAssetCatalog(let source):
+                    try CompiledAssetCatalog.copyOutput(
+                        from: URL(fileURLWithPath: source, isDirectory: true),
+                        to: outputURL
+                    )
+                    try Task.checkCancellation()
                 }
             }
         }

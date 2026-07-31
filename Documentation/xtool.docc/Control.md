@@ -120,17 +120,26 @@ is equivalent to compiling it. Compile the catalog on macOS (locally or in CI),
 retain the resulting `Assets.car`, and configure the explicit escape hatch:
 
 ```yaml
-compiledAssetsPath: AppStoreAssets/Assets.car
+compiledAssetsDirectoryPath: AppStoreAssets/compiled
 compiledAssetInfoPath: AppStoreAssets/asset-info.plist
 appIconName: AppIcon
 ```
 
-`compiledAssetsPath` must point to a non-empty file named exactly
-`Assets.car`; xtool copies it to the root of the application bundle.
+`compiledAssetsDirectoryPath` must point to a dedicated, flat `actool` output
+directory. xtool validates and copies its non-empty `Assets.car` and every
+generated app icon PNG to the root of the application bundle. Symlinks,
+subdirectories, empty or malformed files, and unexpected output are rejected;
+this prevents a stale or shared directory from silently leaking unrelated files
+into a signed application.
 `compiledAssetInfoPath` points to the partial plist emitted by `actool`; xtool
 merges its `CFBundleIcons`, iPad icon declarations, and other generated values
 into the final app Info.plist instead of silently discarding them.
-`appIconName` defaults to `AppIcon` when `compiledAssetsPath` is present.
+`appIconName` defaults to `AppIcon` when either compiled asset source is present.
+
+For compatibility, `compiledAssetsPath` still accepts a single non-empty file
+named exactly `Assets.car`. Prefer `compiledAssetsDirectoryPath` for production
+builds: a single-file configuration cannot package the app icon PNGs that some
+`actool` invocations emit alongside the catalog. Do not configure both keys.
 
 One way to produce the file on a Mac is:
 
@@ -142,8 +151,10 @@ xcrun actool Sources/MyApp/Assets.xcassets \
   --minimum-deployment-target 16.0 \
   --app-icon AppIcon \
   --output-partial-info-plist AppStoreAssets/asset-info.plist
-cp AppStoreAssets/compiled/Assets.car AppStoreAssets/Assets.car
 ```
+
+Keep `asset-info.plist` outside the compiled output directory. That directory
+is reserved for bundle resources emitted by `actool`.
 
 Keep the precompiled file tied to the Xcode/SDK version that created it. Apple
 still performs the authoritative asset validation when the build is uploaded.

@@ -22,6 +22,10 @@ public struct PackSchemaBase: Codable, Sendable {
     /// The file must be named Assets.car. xtool cannot compile `.xcassets`
     /// with the redistributable Linux toolchain.
     public var compiledAssetsPath: String?
+    /// A dedicated output directory produced by `actool --compile`.
+    /// xtool packages the compiled Assets.car and generated app icon PNGs
+    /// from this directory at the root of the application bundle.
+    public var compiledAssetsDirectoryPath: String?
     /// The partial Info.plist emitted alongside Assets.car by `actool`.
     public var compiledAssetInfoPath: String?
     public var appIconName: String?
@@ -87,9 +91,23 @@ public struct PackSchema: Sendable {
             }
         }
 
+        if base.compiledAssetsPath != nil, base.compiledAssetsDirectoryPath != nil {
+            throw StringError(
+                "xtool.yml: Specify either compiledAssetsPath or compiledAssetsDirectoryPath, not both."
+            )
+        }
+
+        if let compiledAssetsDirectoryPath = base.compiledAssetsDirectoryPath,
+           compiledAssetsDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw StringError("xtool.yml: compiledAssetsDirectoryPath cannot be empty.")
+        }
+
         if let compiledAssetInfoPath = base.compiledAssetInfoPath {
-            guard base.compiledAssetsPath != nil else {
-                throw StringError("xtool.yml: compiledAssetInfoPath requires compiledAssetsPath.")
+            guard base.compiledAssetsPath != nil || base.compiledAssetsDirectoryPath != nil else {
+                throw StringError(
+                    "xtool.yml: compiledAssetInfoPath requires compiledAssetsPath "
+                        + "or compiledAssetsDirectoryPath."
+                )
             }
             let ext = URL(fileURLWithPath: compiledAssetInfoPath).pathExtension
             guard ext == "plist" else {

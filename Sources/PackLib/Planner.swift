@@ -76,6 +76,7 @@ public struct Planner: Sendable {
         // TODO: cache plan using (Package.swift+Package.resolved) as the key?
 
         let graph = try await buildGraph()
+        let hasCompiledAssets = schema.compiledAssetsPath != nil || schema.compiledAssetsDirectoryPath != nil
 
         let app = try await product(
             from: graph,
@@ -86,7 +87,8 @@ public struct Planner: Sendable {
             idSpecifier: schema.idSpecifier,
             iconPath: schema.iconPath,
             rootResources: (schema.resources ?? []) + [schema.compiledAssetsPath].compactMap { $0 },
-            appIconName: schema.appIconName ?? (schema.compiledAssetsPath == nil ? nil : "AppIcon"),
+            compiledAssetsDirectoryPath: schema.compiledAssetsDirectoryPath,
+            appIconName: schema.appIconName ?? (hasCompiledAssets ? "AppIcon" : nil),
             entitlementsPath: schema.entitlementsPath
         )
 
@@ -104,6 +106,7 @@ public struct Planner: Sendable {
                             idSpecifier: ext.bundleID.flatMap(PackSchema.IDSpecifier.bundleID) ?? .orgID(app.bundleID),
                             iconPath: nil,
                             rootResources: ext.resources,
+                            compiledAssetsDirectoryPath: nil,
                             appIconName: nil,
                             entitlementsPath: ext.entitlementsPath
                         )
@@ -128,6 +131,7 @@ public struct Planner: Sendable {
         idSpecifier: PackSchema.IDSpecifier,
         iconPath: String?,
         rootResources: [String]?,
+        compiledAssetsDirectoryPath: String?,
         appIconName: String?,
         entitlementsPath: String?
     ) async throws -> Plan.Product {
@@ -163,6 +167,9 @@ public struct Planner: Sendable {
 
         if let rootResources {
             resources += rootResources.map { .root(source: $0) }
+        }
+        if let compiledAssetsDirectoryPath {
+            resources.append(.compiledAssetCatalog(source: compiledAssetsDirectoryPath))
         }
 
         let bundleID = idSpecifier.formBundleID(product: library.name)
@@ -321,6 +328,7 @@ public struct Plan: Sendable {
         case binaryTarget(name: String)
         case library(name: String)
         case root(source: String)
+        case compiledAssetCatalog(source: String)
     }
 
     public struct Product: Sendable {

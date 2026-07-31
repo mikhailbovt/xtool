@@ -18,13 +18,17 @@ version: 1
 bundleID: com.example.my-app
 product: MyApp
 infoPath: Configuration/Info.plist
-compiledAssetsPath: AppStoreAssets/Assets.car
+compiledAssetsDirectoryPath: AppStoreAssets/compiled
 compiledAssetInfoPath: AppStoreAssets/asset-info.plist
 appIconName: AppIcon
 ```
 
-See <doc:Control> for an `actool` example. Do not substitute a loose PNG or an
-uncompiled `.xcassets` directory for `Assets.car`; they are not equivalent.
+See <doc:Control> for an `actool` example. The directory must be the clean,
+dedicated output of `actool --compile`; xtool copies both `Assets.car` and its
+generated root app icon PNGs. Do not substitute a loose PNG or an uncompiled
+`.xcassets` directory for this output; they are not equivalent. The legacy
+single-file `compiledAssetsPath` remains supported, but cannot carry generated
+icon PNGs and is therefore not recommended for production submissions.
 
 When building on Linux or WSL, rebuild the Darwin Swift SDK with this version
 of xtool so the SDK records its Xcode provenance and the linker receives the
