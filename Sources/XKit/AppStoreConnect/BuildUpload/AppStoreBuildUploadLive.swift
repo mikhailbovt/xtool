@@ -149,10 +149,9 @@ private actor AppStoreConnectBuildUploadClient {
         return try AppStoreBuildUploadWire.decodeBuildUploadFile(data)
     }
 
-    func commitFile(fileID: String, checksums: AppStoreUploadChecksums) async throws {
+    func commitFile(fileID: String, checksums _: AppStoreUploadChecksums) async throws {
         let body = try AppStoreBuildUploadWire.commitFileJSON(
-            fileID: fileID,
-            checksum: checksums
+            fileID: fileID
         )
         _ = try await perform(
             method: .patch,
@@ -299,16 +298,12 @@ enum AppStoreBuildUploadWire {
     }
 
     static func commitFileJSON(
-        fileID: String,
-        checksum: AppStoreUploadChecksums
+        fileID: String
     ) throws -> Data {
         try encode(BuildUploadFileUpdateRequest(data: .init(
             type: "buildUploadFiles",
             id: fileID,
             attributes: .init(
-                sourceFileChecksums: .init(
-                    file: .init(hash: checksum.sha256, algorithm: "SHA_256")
-                ),
                 uploaded: true
             )
         )))
@@ -434,16 +429,6 @@ enum AppStoreBuildUploadWire {
     private struct BuildUploadFileUpdateRequest: Encodable {
         struct DataValue: Encodable {
             struct Attributes: Encodable {
-                struct Checksums: Encodable {
-                    struct Checksum: Encodable {
-                        var hash: String
-                        var algorithm: String
-                    }
-
-                    var file: Checksum
-                }
-
-                var sourceFileChecksums: Checksums
                 var uploaded: Bool
             }
 

@@ -113,10 +113,9 @@ import Testing
     #endif
 }
 
-@Test func appStoreCommitBodyUsesOnlyWholeFileSHA256() throws {
+@Test func appStoreCommitBodyOnlyMarksTheReservedFileUploaded() throws {
     let body = try AppStoreBuildUploadWire.commitFileJSON(
-        fileID: "file-1",
-        checksum: .init(sha256: "abc123")
+        fileID: "file-1"
     )
     let root = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
     let data = try #require(root["data"] as? [String: Any])
@@ -124,12 +123,8 @@ import Testing
     #expect(data["type"] as? String == "buildUploadFiles")
     let attributes = try #require(data["attributes"] as? [String: Any])
     #expect(attributes["uploaded"] as? Bool == true)
-    let checksums = try #require(attributes["sourceFileChecksums"] as? [String: Any])
-    #expect(checksums["composite"] == nil)
-    #expect(Set(checksums.keys) == Set(["file"]))
-    let file = try #require(checksums["file"] as? [String: Any])
-    #expect(file["hash"] as? String == "abc123")
-    #expect(file["algorithm"] as? String == "SHA_256")
+    #expect(attributes["sourceFileChecksums"] == nil)
+    #expect(Set(attributes.keys) == Set(["uploaded"]))
 }
 
 @Test func appStoreWireMatchesBuildUploadCreateAndReservationShapes() throws {
