@@ -35,13 +35,14 @@ xtool xcode-cloud start WORKFLOW_ID --git-reference GIT_REFERENCE_ID
 
 Use `repositories` and `git-references` to discover source IDs, then `builds`,
 `status`, `artifacts`, and `download` to follow a run and retrieve its output.
-The initial Xcode Cloud product and workflow must still be configured with
-Apple. Starting a build is non-idempotent, so xtool sends the start request only
-once. After an ambiguous response it reports matching candidate runs for manual
-inspection instead of retrying the POST or claiming that another actor's run is
-its own. These commands orchestrate builds and retrieve artifacts; they do not
-submit an app for App Review. The linked guide documents the complete flow and
-download safety protections.
+Apple requires the initial Xcode Cloud product and workflow to be configured in
+Xcode; the public API has no product-create operation. Starting a build is
+non-idempotent, so xtool sends the start request only once. After an ambiguous
+response it reports matching candidate runs for manual inspection instead of
+retrying the POST or claiming that another actor's run is its own. These
+commands orchestrate builds and retrieve artifacts; they do not submit an app
+for App Review. The linked guide documents the complete flow and download
+safety protections.
 
 ## Getting Started
 

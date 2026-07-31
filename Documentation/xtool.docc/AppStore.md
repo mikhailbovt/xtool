@@ -141,9 +141,11 @@ key and do not treat local persistence as a secret manager.
 
 The `xcode-cloud` commands are a separate build-orchestration path. They use the
 official App Store Connect API, but do not create the initial Xcode Cloud
-product, connect its repository, or configure its workflow. Complete that setup
-with Apple first, then authenticate with an App Store Connect API key that can
-access Xcode Cloud:
+product, connect its repository, or configure its workflow. Apple requires the
+first product and workflow to be bootstrapped in Xcode and doesn't expose a
+product-create API. Complete Apple's
+[first-workflow setup](https://developer.apple.com/documentation/xcode/configuring-your-first-xcode-cloud-workflow),
+then authenticate with an App Store Connect API key that can access Xcode Cloud:
 
 ```bash
 xtool auth login --mode key

@@ -14,7 +14,7 @@ struct XcodeCloudProductsCommand: AsyncParsableCommand {
     func run() async throws {
         let products = try await xcodeCloudAPI().listProducts(limit)
         guard !products.isEmpty else {
-            print("No Xcode Cloud products found.")
+            print("No Xcode Cloud products found. Configure the first workflow in Xcode, then try again.")
             return
         }
         for product in products {
