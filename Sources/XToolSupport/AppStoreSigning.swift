@@ -216,6 +216,8 @@ enum AppStoreSigningPreflight {
   }
 
   private static func rejectNestedBundles(in app: URL) throws {
+    let resolvedApp = app.resolvingSymlinksInPath()
+    let appPathComponents = resolvedApp.pathComponents
     guard
       let enumerator = FileManager.default.enumerator(
         at: app,
@@ -232,8 +234,17 @@ enum AppStoreSigningPreflight {
         guard try child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
           continue
         }
+        let childPathComponents = child.resolvingSymlinksInPath().pathComponents
+        guard
+          childPathComponents.count > appPathComponents.count,
+          childPathComponents.starts(with: appPathComponents)
+        else {
+          throw AppStoreSigningError.invalidAppBundle(
+            "nested bundle resolved outside the application bundle"
+          )
+        }
         throw AppStoreSigningError.nestedBundle(
-          child.path.replacingOccurrences(of: app.path + "/", with: "")
+          childPathComponents.dropFirst(appPathComponents.count).joined(separator: "/")
         )
       } catch let error as AppStoreSigningError {
         throw error

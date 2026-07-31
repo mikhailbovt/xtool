@@ -557,14 +557,16 @@ public struct AppStoreBuildUploader: Sendable {
     private static func validate(headers: [AppStoreUploadHeader]) throws {
         for header in headers {
             guard !header.name.isEmpty,
-                  !header.name.contains("\r"),
-                  !header.name.contains("\n"),
-                  !header.value.contains("\r"),
-                  !header.value.contains("\n")
+                  !containsHTTPLineBreak(header.name),
+                  !containsHTTPLineBreak(header.value)
             else {
                 throw AppStoreUploadError.invalidOperations("an operation header contains invalid characters")
             }
         }
+    }
+
+    private static func containsHTTPLineBreak(_ value: String) -> Bool {
+        value.utf8.contains(0x0D) || value.utf8.contains(0x0A)
     }
 
     static let uploadCopyBufferSize = 1024 * 1024
