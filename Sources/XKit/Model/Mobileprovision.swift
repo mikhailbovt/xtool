@@ -11,8 +11,9 @@ import CXKit
 
 public final class Mobileprovision: @unchecked Sendable {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, Equatable {
         case invalidProfile
+        case untrustedProfile
     }
 
     public struct Digest: Decodable {
@@ -22,6 +23,7 @@ public final class Mobileprovision: @unchecked Sendable {
         public let creationDate: Date
         public let expirationDate: Date
         public let devices: [String]
+        public let provisionsAllDevices: Bool
         public let certificates: [Certificate]
         public let entitlements: Entitlements
 
@@ -32,8 +34,44 @@ public final class Mobileprovision: @unchecked Sendable {
             case creationDate = "CreationDate"
             case expirationDate = "ExpirationDate"
             case devices = "ProvisionedDevices"
+            case provisionsAllDevices = "ProvisionsAllDevices"
             case certificates = "DeveloperCertificates"
             case entitlements = "Entitlements"
+        }
+
+        public init(
+            name: String,
+            uuid: String,
+            teamIdentifiers: [DeveloperServicesTeam.ID],
+            creationDate: Date,
+            expirationDate: Date,
+            devices: [String] = [],
+            provisionsAllDevices: Bool = false,
+            certificates: [Certificate],
+            entitlements: Entitlements
+        ) {
+            self.name = name
+            self.uuid = uuid
+            self.teamIdentifiers = teamIdentifiers
+            self.creationDate = creationDate
+            self.expirationDate = expirationDate
+            self.devices = devices
+            self.provisionsAllDevices = provisionsAllDevices
+            self.certificates = certificates
+            self.entitlements = entitlements
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            uuid = try container.decode(String.self, forKey: .uuid)
+            teamIdentifiers = try container.decode([DeveloperServicesTeam.ID].self, forKey: .teamIdentifiers)
+            creationDate = try container.decode(Date.self, forKey: .creationDate)
+            expirationDate = try container.decode(Date.self, forKey: .expirationDate)
+            devices = try container.decodeIfPresent([String].self, forKey: .devices) ?? []
+            provisionsAllDevices = try container.decodeIfPresent(Bool.self, forKey: .provisionsAllDevices) ?? false
+            certificates = try container.decode([Certificate].self, forKey: .certificates)
+            entitlements = try container.decode(Entitlements.self, forKey: .entitlements)
         }
     }
 
@@ -54,14 +92,27 @@ public final class Mobileprovision: @unchecked Sendable {
     }
 
     public func digest() throws -> Digest {
+        try decodeDigest(using: mobileprovision_copy_digest)
+    }
+
+    public func verifiedDigest() throws -> Digest {
+        try decodeDigest(using: mobileprovision_copy_verified_digest)
+    }
+
+    private func decodeDigest(
+        using copy: (mobileprovision_t, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int>) -> Int32
+    ) throws -> Digest {
         var len = 0
-        guard let ptr = mobileprovision_get_digest(raw, &len), len > 0 else {
+        var ptr: UnsafeMutableRawPointer?
+        let result = copy(raw, &ptr, &len)
+        guard result == 1, let ptr, len > 0 else {
+            if result == 0 { throw Error.untrustedProfile }
             throw Error.invalidProfile
         }
         let data = Data(
-            bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr),
+            bytesNoCopy: ptr,
             count: len,
-            deallocator: .none
+            deallocator: .free
         )
         return try PropertyListDecoder().decode(Digest.self, from: data)
     }

@@ -1,6 +1,7 @@
 import Foundation
 import Dependencies
 import libunxip
+import PackLib
 import Subprocess
 import XKit // HTTPClient, stdoutSafe
 import XUtils // System.File{Path,Descriptor}
@@ -259,6 +260,16 @@ struct SDKBuilder {
             cleanupStageDir = nil
         }
 
+        // Preserve the Xcode provenance while the source app is still
+        // available. The XIP staging directory is removed later, and the
+        // cross-platform SDK intentionally contains only Contents/Developer.
+        // Recording these exact values lets PackLib emit DTXcode metadata
+        // without guessing from the iOS SDK version.
+        if let origin = try Self.readXcodeOrigin(at: appDir) {
+            let data = try JSONEncoder().encode(origin)
+            try data.write(to: output.appendingPathComponent(DarwinSDKMetadata.originMetadataFilename))
+        }
+
         try FileManager.default.createDirectory(at: dev, withIntermediateDirectories: false)
 
         var toDoDirs: [String] = ["Contents/Developer"]
@@ -355,6 +366,25 @@ struct SDKBuilder {
         )
 
         return dev
+    }
+
+    private static func readXcodeOrigin(at appURL: URL) throws -> DarwinSDKMetadata.Origin? {
+        func dictionary(at url: URL) throws -> [String: Any]? {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let data = try Data(contentsOf: url)
+            return try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        }
+
+        let info = try dictionary(at: appURL.appendingPathComponent("Contents/Info.plist"))
+        let version = try dictionary(at: appURL.appendingPathComponent("Contents/version.plist"))
+
+        let shortVersion = info?["CFBundleShortVersionString"] as? String
+        let xcode = shortVersion.flatMap(DarwinSDKMetadata.xcodeVersionCode)
+        let xcodeBuild = version?["ProductBuildVersion"] as? String
+            ?? info?["ProductBuildVersion"] as? String
+
+        guard xcode != nil || xcodeBuild != nil else { return nil }
+        return DarwinSDKMetadata.Origin(xcode: xcode, xcodeBuild: xcodeBuild)
     }
 
     // returns the number of files we actually want to keep,

@@ -12,6 +12,8 @@ import Dependencies
 
 public enum KeyValueStorageError: Error {
     case stringConversionFailure
+    case invalidKey
+    case unsafeStorageItem
 }
 
 public protocol KeyValueStorage: Sendable {
@@ -89,22 +91,84 @@ public struct DirectoryStorage: KeyValueStorage {
 
     public init() {}
 
-    private func url(for key: String) -> URL {
-        base.appendingPathComponent(key)
+    private func url(for key: String) throws -> URL {
+        guard !key.isEmpty,
+              key != ".",
+              key != "..",
+              !key.contains("/"),
+              !key.contains("\\"),
+              key.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else {
+            throw KeyValueStorageError.invalidKey
+        }
+
+        let base = base.standardizedFileURL
+        let item = base.appendingPathComponent(key, isDirectory: false).standardizedFileURL
+        // URL equality also compares the directory hint on Linux. Before the
+        // storage directory exists, two URLs for the same normalized path can
+        // therefore compare unequal. Compare their standardized paths while
+        // still requiring the item to be an immediate child of the base.
+        guard item.deletingLastPathComponent().standardizedFileURL.path == base.path else {
+            throw KeyValueStorageError.invalidKey
+        }
+        return item
+    }
+
+    private func validateExistingItem(_ item: URL, regularFile: Bool) throws {
+        let values = try item.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isSymbolicLink != true else { throw KeyValueStorageError.unsafeStorageItem }
+        if regularFile {
+            guard values.isRegularFile == true else { throw KeyValueStorageError.unsafeStorageItem }
+        } else {
+            guard values.isDirectory == true else { throw KeyValueStorageError.unsafeStorageItem }
+        }
     }
 
     public func data(forKey key: String) throws -> Data? {
-        try? Data(contentsOf: url(for: key))
+        let item = try url(for: key)
+        guard FileManager.default.fileExists(atPath: item.path) else { return nil }
+
+        try validateExistingItem(base, regularFile: false)
+        try validateExistingItem(item, regularFile: true)
+
+        #if !os(Windows)
+        // Credentials written by older xtool releases may predate the secure
+        // permissions below. Harden them before reading so an upgrade also
+        // protects existing authentication state.
+        if FileManager.default.fileExists(atPath: base.path) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: item.path)
+        #endif
+
+        return try Data(contentsOf: item)
     }
 
     public func setData(_ data: Data?, forKey key: String) throws {
-        let url = url(for: key)
-        if !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }
-        if let data = data {
-            try data.write(to: url)
+        let url = try url(for: key)
+        let parent = url.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: parent.path) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         } else {
+            try validateExistingItem(parent, regularFile: false)
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            try validateExistingItem(url, regularFile: true)
+        }
+
+        #if !os(Windows)
+        // Auth state can contain an App Store Connect private key. Restrict the
+        // containing directory before writing so the atomic temporary file is
+        // never exposed through a world-readable directory.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        #endif
+
+        if let data = data {
+            try data.write(to: url, options: .atomic)
+            #if !os(Windows)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            #endif
+        } else if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
     }

@@ -33,6 +33,13 @@ private struct XToolCommand: AsyncParsableCommand {
                 ]
             ),
             CommandGroup(
+                name: "Distribution",
+                subcommands: [
+                    AppStoreCommand.self,
+                    XcodeCloudCommand.self,
+                ]
+            ),
+            CommandGroup(
                 name: "Device",
                 subcommands: [
                     DevicesCommand.self,

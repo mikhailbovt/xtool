@@ -1,0 +1,432 @@
+name: Compile iOS app icon catalog
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/compile-ios-app-icon.yml
+      - '**/*.xcassets/**'
+  workflow_dispatch:
+    inputs:
+      asset_catalog_path:
+        description: Repository-relative path to the .xcassets directory
+        required: true
+        type: string
+      app_icon_name:
+        description: App icon set name (without .appiconset)
+        required: false
+        default: AppIcon
+        type: string
+      bundle_identifier:
+        description: Bundle identifier to embed in the compiled catalog metadata
+        required: false
+        default: ''
+        type: string
+      minimum_deployment_target:
+        description: Minimum iOS deployment target
+        required: false
+        default: '16.0'
+        type: string
+      target_devices:
+        description: Device families to compile
+        required: false
+        default: iphone-and-ipad
+        type: choice
+        options:
+          - iphone-and-ipad
+          - iphone
+          - ipad
+      artifact_name:
+        description: Name of the downloadable artifact
+        required: false
+        default: compiled-ios-app-icon
+        type: string
+  workflow_call:
+    inputs:
+      asset_catalog_path:
+        description: Repository-relative path to the .xcassets directory
+        required: true
+        type: string
+      app_icon_name:
+        description: App icon set name (without .appiconset)
+        required: false
+        default: AppIcon
+        type: string
+      bundle_identifier:
+        description: Bundle identifier to embed in the compiled catalog metadata
+        required: false
+        default: ''
+        type: string
+      minimum_deployment_target:
+        description: Minimum iOS deployment target
+        required: false
+        default: '16.0'
+        type: string
+      target_devices:
+        description: iphone, ipad, or iphone-and-ipad
+        required: false
+        default: iphone-and-ipad
+        type: string
+      artifact_name:
+        description: Name of the downloadable artifact
+        required: false
+        default: compiled-ios-app-icon
+        type: string
+    outputs:
+      artifact_id:
+        description: GitHub Actions artifact ID
+        value: ${{ jobs.compile.outputs.artifact_id }}
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile with actool
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      INPUT_ASSET_CATALOG_PATH: ${{ inputs.asset_catalog_path || '' }}
+      INPUT_APP_ICON_NAME: ${{ inputs.app_icon_name || 'AppIcon' }}
+      INPUT_BUNDLE_IDENTIFIER: ${{ inputs.bundle_identifier || '' }}
+      INPUT_MINIMUM_DEPLOYMENT_TARGET: ${{ inputs.minimum_deployment_target || '16.0' }}
+      INPUT_TARGET_DEVICES: ${{ inputs.target_devices || 'iphone-and-ipad' }}
+      INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name || 'compiled-ios-app-icon' }}
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+
+      - name: Validate inputs and source catalog
+        id: inputs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import struct
+          from pathlib import Path, PurePosixPath
+
+          def fail(message: str) -> None:
+              raise SystemExit(f"::error::{message}")
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+          raw_catalog = os.environ["INPUT_ASSET_CATALOG_PATH"]
+          icon_name = os.environ["INPUT_APP_ICON_NAME"]
+          bundle_identifier = os.environ["INPUT_BUNDLE_IDENTIFIER"]
+          deployment_target = os.environ["INPUT_MINIMUM_DEPLOYMENT_TARGET"]
+          target_devices = os.environ["INPUT_TARGET_DEVICES"]
+          artifact_name = os.environ["INPUT_ARTIFACT_NAME"]
+
+          safe_name = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+          if not safe_name.fullmatch(icon_name):
+              fail("app_icon_name may contain only letters, digits, dot, underscore, and hyphen")
+          if bundle_identifier and not re.fullmatch(
+              r"[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+",
+              bundle_identifier,
+          ):
+              fail("bundle_identifier must be a valid reverse-DNS identifier")
+          if not safe_name.fullmatch(artifact_name):
+              fail("artifact_name may contain only letters, digits, dot, underscore, and hyphen")
+          if not re.fullmatch(r"[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}", deployment_target):
+              fail("minimum_deployment_target must look like 16.0 or 16.0.1")
+          if target_devices not in {"iphone", "ipad", "iphone-and-ipad"}:
+              fail("target_devices must be iphone, ipad, or iphone-and-ipad")
+
+          if raw_catalog:
+              if raw_catalog != raw_catalog.strip():
+                  fail("asset_catalog_path must be a trimmed repository-relative path")
+              if "\\" in raw_catalog or "\n" in raw_catalog or "\r" in raw_catalog:
+                  fail("asset_catalog_path must use a single-line POSIX-style path")
+              relative_catalog = PurePosixPath(raw_catalog)
+              if relative_catalog.is_absolute() or any(part in {"", ".", ".."} for part in relative_catalog.parts):
+                  fail("asset_catalog_path must not be absolute or contain traversal segments")
+              catalog = (workspace / Path(*relative_catalog.parts)).resolve(strict=True)
+          else:
+              candidates = []
+              expected_set_name = f"{icon_name}.appiconset"
+              for contents in workspace.rglob("Contents.json"):
+                  relative_parts = contents.relative_to(workspace).parts
+                  if any(part in {".git", ".build"} for part in relative_parts):
+                      continue
+                  if contents.parent.name != expected_set_name:
+                      continue
+                  candidate = contents.parent.parent
+                  if candidate.suffix == ".xcassets":
+                      candidates.append(candidate.resolve(strict=True))
+              candidates = sorted(set(candidates))
+              if not candidates:
+                  fail(
+                      "pull-request mode could not find a tracked "
+                      f"*.xcassets/{expected_set_name}/Contents.json"
+                  )
+              if len(candidates) != 1:
+                  rendered = ", ".join(str(path.relative_to(workspace)) for path in candidates)
+                  fail(
+                      "pull-request mode found multiple matching catalogs; "
+                      f"use workflow_dispatch with asset_catalog_path: {rendered}"
+                  )
+              catalog = candidates[0]
+              raw_catalog = catalog.relative_to(workspace).as_posix()
+
+          try:
+              catalog.relative_to(workspace)
+          except ValueError:
+              fail("asset_catalog_path resolves outside the checked-out repository")
+          if not catalog.is_dir() or catalog.suffix != ".xcassets":
+              fail("asset_catalog_path must resolve to an existing .xcassets directory")
+
+          icon_set = (catalog / f"{icon_name}.appiconset").resolve(strict=True)
+          try:
+              icon_set.relative_to(catalog)
+          except ValueError:
+              fail("the selected app icon set resolves outside the asset catalog")
+          if not icon_set.is_dir():
+              fail(f"missing {icon_name}.appiconset in the selected asset catalog")
+
+          contents_path = icon_set / "Contents.json"
+          if not contents_path.is_file() or contents_path.is_symlink():
+              fail(f"missing regular file {icon_name}.appiconset/Contents.json")
+          try:
+              contents = json.loads(contents_path.read_text(encoding="utf-8"))
+          except (OSError, UnicodeError, json.JSONDecodeError) as error:
+              fail(f"invalid app icon Contents.json: {error}")
+
+          images = contents.get("images")
+          if not isinstance(images, list) or not images:
+              fail("app icon Contents.json must contain a non-empty images array")
+
+          source_count = 0
+          has_1024_source = False
+          png_signature = b"\x89PNG\r\n\x1a\n"
+          for image in images:
+              if not isinstance(image, dict) or not image.get("filename"):
+                  continue
+              filename = image["filename"]
+              if not isinstance(filename, str) or "\\" in filename:
+                  fail("every app icon filename must be a POSIX-style relative string")
+              relative_image = PurePosixPath(filename)
+              if relative_image.is_absolute() or any(part in {"", ".", ".."} for part in relative_image.parts):
+                  fail(f"unsafe app icon filename: {filename!r}")
+
+              source = icon_set.joinpath(*relative_image.parts)
+              if source.is_symlink():
+                  fail(f"app icon sources must not be symlinks: {filename}")
+              try:
+                  source = source.resolve(strict=True)
+                  source.relative_to(icon_set)
+              except (OSError, ValueError):
+                  fail(f"app icon source is missing or outside the icon set: {filename}")
+              if not source.is_file():
+                  fail(f"app icon source is not a regular file: {filename}")
+
+              header = source.read_bytes()[:24]
+              if len(header) < 24 or header[:8] != png_signature:
+                  fail(f"app icon source is not a valid PNG file: {filename}")
+              width, height = struct.unpack(">II", header[16:24])
+              if width == 0 or height == 0:
+                  fail(f"app icon source has invalid dimensions: {filename}")
+              source_count += 1
+              has_1024_source = has_1024_source or (width == 1024 and height == 1024)
+
+          if source_count == 0:
+              fail("the app icon set does not reference any PNG source files")
+          if not has_1024_source:
+              fail("the app icon set must include a 1024x1024 PNG source")
+
+          outputs = Path(os.environ["GITHUB_OUTPUT"])
+          with outputs.open("a", encoding="utf-8") as stream:
+              stream.write(f"catalog_path={catalog}\n")
+              stream.write(f"icon_set_path={icon_set}\n")
+              stream.write(f"source_count={source_count}\n")
+
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as stream:
+              stream.write("## iOS app icon compilation\n\n")
+              stream.write(f"- Catalog: `{raw_catalog}`\n")
+              stream.write(f"- Icon set: `{icon_name}`\n")
+              if bundle_identifier:
+                  stream.write(f"- Bundle identifier: `{bundle_identifier}`\n")
+              stream.write(f"- PNG sources: `{source_count}`\n")
+              stream.write(f"- Deployment target: `iOS {deployment_target}`\n")
+              stream.write(f"- Devices: `{target_devices}`\n")
+          PY
+
+      - name: Show Apple toolchain
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --find actool
+
+      - name: Compile app icon catalog
+        id: compile
+        shell: bash
+        env:
+          ASSET_CATALOG_PATH: ${{ steps.inputs.outputs.catalog_path }}
+        run: |
+          set -Eeuo pipefail
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP}/xtool-app-icon.XXXXXX")"
+          artifact_dir="${work_dir}/artifact"
+          compiled_dir="${artifact_dir}/compiled"
+          partial_plist="${work_dir}/asset-info.plist"
+          actool_log="${work_dir}/actool.log"
+          mkdir -p "$compiled_dir"
+
+          actool_args=(
+            "$ASSET_CATALOG_PATH"
+            --compile "$compiled_dir"
+            --platform iphoneos
+            --minimum-deployment-target "$INPUT_MINIMUM_DEPLOYMENT_TARGET"
+            --app-icon "$INPUT_APP_ICON_NAME"
+            --output-partial-info-plist "$partial_plist"
+            --development-region en
+            --enable-on-demand-resources YES
+            --compress-pngs
+          )
+          if [[ -n "$INPUT_BUNDLE_IDENTIFIER" ]]; then
+            actool_args+=(--bundle-identifier "$INPUT_BUNDLE_IDENTIFIER")
+          fi
+          case "$INPUT_TARGET_DEVICES" in
+            iphone)
+              actool_args+=(--target-device iphone)
+              ;;
+            ipad)
+              actool_args+=(--target-device ipad)
+              ;;
+            iphone-and-ipad)
+              actool_args+=(--target-device iphone --target-device ipad)
+              ;;
+          esac
+
+          xcrun actool "${actool_args[@]}" 2>&1 | tee "$actool_log"
+
+          mv "$partial_plist" "$artifact_dir/asset-info.plist"
+          mv "$actool_log" "$artifact_dir/actool.log"
+          printf 'artifact_path=%s\n' "$artifact_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Validate compiled output
+        shell: bash
+        env:
+          ARTIFACT_PATH: ${{ steps.compile.outputs.artifact_path }}
+          SOURCE_CATALOG_PATH: ${{ steps.inputs.outputs.catalog_path }}
+          SOURCE_ICON_SET_PATH: ${{ steps.inputs.outputs.icon_set_path }}
+        run: |
+          set -Eeuo pipefail
+          test -s "$ARTIFACT_PATH/compiled/Assets.car"
+          test -s "$ARTIFACT_PATH/asset-info.plist"
+          plutil -lint "$ARTIFACT_PATH/asset-info.plist"
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import plistlib
+          import subprocess
+          from pathlib import Path
+
+          def fail(message: str) -> None:
+              raise SystemExit(f"::error::{message}")
+
+          artifact = Path(os.environ["ARTIFACT_PATH"]).resolve(strict=True)
+          info_path = artifact / "asset-info.plist"
+          compiled_path = artifact / "compiled"
+          assets_path = compiled_path / "Assets.car"
+          icon_name = os.environ["INPUT_APP_ICON_NAME"]
+
+          with info_path.open("rb") as stream:
+              info = plistlib.load(stream)
+
+          icon_names: list[str] = []
+          def collect_icon_names(value: object) -> None:
+              if isinstance(value, dict):
+                  for key, child in value.items():
+                      if key == "CFBundleIconName" and isinstance(child, str):
+                          icon_names.append(child)
+                      collect_icon_names(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      collect_icon_names(child)
+
+          collect_icon_names(info)
+          if icon_name not in icon_names:
+              fail(f"partial plist does not declare CFBundleIconName={icon_name!r}")
+
+          files = []
+          for path in sorted(artifact.rglob("*")):
+              if path.is_symlink():
+                  fail(f"compiled output contains an unexpected symlink: {path.relative_to(artifact)}")
+              if not path.is_file():
+                  continue
+              if path.stat().st_size == 0:
+                  fail(f"compiled output contains an empty file: {path.relative_to(artifact)}")
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              files.append({
+                  "path": path.relative_to(artifact).as_posix(),
+                  "bytes": path.stat().st_size,
+                  "sha256": digest,
+              })
+
+          if not any(item["path"] == "compiled/Assets.car" for item in files):
+              fail("actool did not produce Assets.car")
+
+          xcode_version = subprocess.check_output(["xcodebuild", "-version"], text=True).strip()
+          sdk_version = subprocess.check_output(
+              ["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True
+          ).strip()
+          manifest = {
+              "formatVersion": 1,
+              "source": {
+                  "repository": os.environ.get("GITHUB_REPOSITORY", ""),
+                  "commit": os.environ.get("GITHUB_SHA", ""),
+                  "catalogPath": str(Path(os.environ["SOURCE_CATALOG_PATH"]).relative_to(Path(os.environ["GITHUB_WORKSPACE"]))),
+                  "iconSetPath": str(Path(os.environ["SOURCE_ICON_SET_PATH"]).relative_to(Path(os.environ["GITHUB_WORKSPACE"]))),
+                  "appIconName": icon_name,
+                  "bundleIdentifier": os.environ["INPUT_BUNDLE_IDENTIFIER"] or None,
+              },
+              "compiler": {
+                  "xcode": xcode_version,
+                  "iphoneosSDK": sdk_version,
+                  "minimumDeploymentTarget": os.environ["INPUT_MINIMUM_DEPLOYMENT_TARGET"],
+                  "targetDevices": os.environ["INPUT_TARGET_DEVICES"],
+              },
+              "files": files,
+          }
+          (artifact / "manifest.json").write_text(
+              json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          with summary.open("a", encoding="utf-8") as stream:
+              stream.write("\n### Validated output\n\n")
+              stream.write(f"- `Assets.car`: `{assets_path.stat().st_size}` bytes\n")
+              stream.write(f"- Partial plist: `{info_path.name}`\n")
+              stream.write(f"- Xcode: `{xcode_version.replace(chr(10), ' / ')}`\n")
+              stream.write(f"- iPhoneOS SDK: `{sdk_version}`\n")
+          PY
+
+      - name: Upload compiled catalog
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.INPUT_ARTIFACT_NAME }}
+          path: ${{ steps.compile.outputs.artifact_path }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish artifact link
+        shell: bash
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          printf '\n[Download compiled app icon artifact](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

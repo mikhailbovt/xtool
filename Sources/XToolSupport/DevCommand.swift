@@ -133,7 +133,65 @@ struct DevBuildCommand: AsyncParsableCommand {
         )
     ) var triple: String?
 
+    @Option(
+        name: .customLong("app-store-certificate"),
+        help: "Apple Distribution certificate in DER .cer format"
+    ) var appStoreCertificate: String?
+
+    @Option(
+        name: .customLong("app-store-private-key"),
+        help: "Unencrypted RSA private key in PEM format"
+    ) var appStorePrivateKey: String?
+
+    @Option(
+        name: .customLong("app-store-profile"),
+        help: "App Store provisioning profile in .mobileprovision format"
+    ) var appStoreProfile: String?
+
+    mutating func validate() throws {
+        let appStoreValues = [
+            appStoreCertificate,
+            appStorePrivateKey,
+            appStoreProfile,
+        ]
+        let usesAppStoreSigning = appStoreValues.contains { $0 != nil }
+
+        guard !usesAppStoreSigning || appStoreValues.allSatisfy({ $0 != nil }) else {
+            throw ValidationError(
+                """
+                App Store signing requires --app-store-certificate, \
+                --app-store-private-key, and --app-store-profile together.
+                """
+            )
+        }
+        guard !(sign && usesAppStoreSigning) else {
+            throw ValidationError("App Store signing options are mutually exclusive with --sign.")
+        }
+        guard !usesAppStoreSigning || packOptions.configuration == .release else {
+            throw ValidationError("App Store signing requires --configuration release.")
+        }
+        guard !usesAppStoreSigning || ipa else {
+            throw ValidationError("App Store signing requires --ipa.")
+        }
+        guard !usesAppStoreSigning || (triple ?? PackOperation.defaultTriple) == PackOperation.defaultTriple else {
+            throw ValidationError(
+                "App Store signing requires the '\(PackOperation.defaultTriple)' device triple."
+            )
+        }
+    }
+
     func run() async throws {
+        let appStoreSigningInput: AppStoreSigningInput?
+        if let appStoreCertificate, let appStorePrivateKey, let appStoreProfile {
+            appStoreSigningInput = AppStoreSigningInput(
+                certificateURL: URL(fileURLWithPath: appStoreCertificate),
+                privateKeyURL: URL(fileURLWithPath: appStorePrivateKey),
+                profileURL: URL(fileURLWithPath: appStoreProfile)
+            )
+        } else {
+            appStoreSigningInput = nil
+        }
+
         let signingAuthToken: AuthToken?
         if sign {
             guard let token = try AuthToken.savedIfPresent() else {
@@ -163,6 +221,15 @@ struct DevBuildCommand: AsyncParsableCommand {
             } catch {
                 print("Error: \(error)")
                 throw ExitCode.failure
+            }
+        }
+
+        if let appStoreSigningInput {
+            try await AppStoreSigningOperation(input: appStoreSigningInput).sign(app: url)
+            let report = AppStoreBundleValidator.validate(appAt: url, mode: .upload)
+            AppStoreArtifactValidator.printReport(report)
+            guard report.isValid else {
+                throw AppStoreArtifactValidationError.validationFailed(report.errors.count)
             }
         }
 
