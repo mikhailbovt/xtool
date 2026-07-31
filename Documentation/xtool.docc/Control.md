@@ -108,6 +108,46 @@ iconPath: Resources/AppIcon.png
 >
 > Your app icon must be a png, and it should ideally have a resolution of 1024x1024px.
 
+The loose PNG workflow is convenient for development installs, but it is not
+an App Store asset catalog. Store builds require an `Assets.car` produced by
+Apple's asset catalog compiler and a matching `CFBundleIconName`.
+
+### Supply a compiled asset catalog for App Store builds
+
+Apple ships `actool` with Xcode and does not provide a redistributable Linux
+version. xtool therefore does not pretend that copying a `.xcassets` directory
+is equivalent to compiling it. Compile the catalog on macOS (locally or in CI),
+retain the resulting `Assets.car`, and configure the explicit escape hatch:
+
+```yaml
+compiledAssetsPath: AppStoreAssets/Assets.car
+compiledAssetInfoPath: AppStoreAssets/asset-info.plist
+appIconName: AppIcon
+```
+
+`compiledAssetsPath` must point to a non-empty file named exactly
+`Assets.car`; xtool copies it to the root of the application bundle.
+`compiledAssetInfoPath` points to the partial plist emitted by `actool`; xtool
+merges its `CFBundleIcons`, iPad icon declarations, and other generated values
+into the final app Info.plist instead of silently discarding them.
+`appIconName` defaults to `AppIcon` when `compiledAssetsPath` is present.
+
+One way to produce the file on a Mac is:
+
+```bash
+mkdir -p AppStoreAssets/compiled
+xcrun actool Sources/MyApp/Assets.xcassets \
+  --compile AppStoreAssets/compiled \
+  --platform iphoneos \
+  --minimum-deployment-target 16.0 \
+  --app-icon AppIcon \
+  --output-partial-info-plist AppStoreAssets/asset-info.plist
+cp AppStoreAssets/compiled/Assets.car AppStoreAssets/Assets.car
+```
+
+Keep the precompiled file tied to the Xcode/SDK version that created it. Apple
+still performs the authoritative asset validation when the build is uploaded.
+
 ## Add entitlements
 
 You may need to add special [entitlements](https://developer.apple.com/documentation/bundleresources/entitlements) to your app, for example you need the `com.apple.developer.homekit` entitlement in order to connect to HomeKit devices.

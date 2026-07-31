@@ -38,7 +38,7 @@ public struct Packer: Sendable {
                             dependencies: [
                                 .product(name: "\($0.product)", package: "RootPackage"),
                             ],
-                            linkerSettings: \($0.linkerSettings)
+                            linkerSettings: \($0.linkerSettings(sdkVersion: buildSettings.darwinSDKMetadata?.platformVersion))
                         )
                         """
                     }
@@ -181,6 +181,10 @@ public struct Packer: Sendable {
         group.addTask {
             var info = product.infoPlist
 
+            for (key, value) in buildSettings.darwinSDKMetadata?.infoPlistEntries ?? [:] {
+                info[key] = value
+            }
+
             if product.type == .application {
                 info["UIRequiredDeviceCapabilities"] = ["arm64"]
                 info["LSRequiresIPhoneOS"] = true
@@ -190,6 +194,10 @@ public struct Packer: Sendable {
             if let iconPath = product.iconPath {
                 let iconName = URL(fileURLWithPath: iconPath).deletingPathExtension().lastPathComponent
                 info["CFBundleIconFile"] = iconName
+            }
+
+            if product.type == .application, let appIconName = product.appIconName {
+                info["CFBundleIconName"] = appIconName
             }
 
             let infoPath = outputURL.appendingPathComponent("Info.plist")
@@ -204,12 +212,28 @@ public struct Packer: Sendable {
 }
 
 extension Plan.Product {
-    fileprivate var linkerSettings: String {
-        switch self.type {
+    fileprivate func linkerSettings(sdkVersion: String?) -> String {
+        let platformVersionFlags: [String]
+        if let sdkVersion {
+            platformVersionFlags = [
+                "-Xlinker", "-platform_version",
+                "-Xlinker", "ios",
+                "-Xlinker", deploymentTarget,
+                "-Xlinker", sdkVersion,
+            ]
+        } else {
+            platformVersionFlags = []
+        }
+        let encodedPlatformVersionFlags = platformVersionFlags
+            .map { "\"\($0)\"" }
+            .joined(separator: ", ")
+
+        return switch self.type {
         case .application: """
         [
             .unsafeFlags([
                 "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks",
+                \(encodedPlatformVersionFlags)
             ]),
         ]
         """
@@ -224,6 +248,7 @@ extension Plan.Product {
                 "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../../Frameworks",
                 // ...as well as our own
                 "-Xlinker", "-rpath", "-Xlinker", "@executable_path/Frameworks",
+                \(encodedPlatformVersionFlags)
             ]),
         ]
         """

@@ -18,6 +18,13 @@ public struct PackSchemaBase: Codable, Sendable {
     public var entitlementsPath: String?
 
     public var iconPath: String?
+    /// A precompiled asset catalog produced by Apple's `actool` on macOS.
+    /// The file must be named Assets.car. xtool cannot compile `.xcassets`
+    /// with the redistributable Linux toolchain.
+    public var compiledAssetsPath: String?
+    /// The partial Info.plist emitted alongside Assets.car by `actool`.
+    public var compiledAssetInfoPath: String?
+    public var appIconName: String?
     public var resources: [String]?
 
     public var extensions: [Extension]?
@@ -71,6 +78,27 @@ public struct PackSchema: Sendable {
             guard ext == "png" else {
                 throw StringError("xtool.yml: iconPath should have a 'png' path extension. Got '\(ext)'.")
             }
+        }
+
+        if let compiledAssetsPath = base.compiledAssetsPath {
+            let name = URL(fileURLWithPath: compiledAssetsPath).lastPathComponent
+            guard name == "Assets.car" else {
+                throw StringError("xtool.yml: compiledAssetsPath must point to a file named 'Assets.car'.")
+            }
+        }
+
+        if let compiledAssetInfoPath = base.compiledAssetInfoPath {
+            guard base.compiledAssetsPath != nil else {
+                throw StringError("xtool.yml: compiledAssetInfoPath requires compiledAssetsPath.")
+            }
+            let ext = URL(fileURLWithPath: compiledAssetInfoPath).pathExtension
+            guard ext == "plist" else {
+                throw StringError("xtool.yml: compiledAssetInfoPath should have a 'plist' path extension.")
+            }
+        }
+
+        if let appIconName = base.appIconName, appIconName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw StringError("xtool.yml: appIconName cannot be empty.")
         }
     }
 

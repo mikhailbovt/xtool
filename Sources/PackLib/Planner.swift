@@ -82,9 +82,11 @@ public struct Planner: Sendable {
             matching: schema.product,
             type: .application,
             plist: schema.infoPath,
+            overlayPlists: [schema.compiledAssetInfoPath].compactMap { $0 },
             idSpecifier: schema.idSpecifier,
             iconPath: schema.iconPath,
-            rootResources: schema.resources,
+            rootResources: (schema.resources ?? []) + [schema.compiledAssetsPath].compactMap { $0 },
+            appIconName: schema.appIconName ?? (schema.compiledAssetsPath == nil ? nil : "AppIcon"),
             entitlementsPath: schema.entitlementsPath
         )
 
@@ -98,9 +100,11 @@ public struct Planner: Sendable {
                             matching: ext.product,
                             type: .appExtension,
                             plist: ext.infoPath,
+                            overlayPlists: [],
                             idSpecifier: ext.bundleID.flatMap(PackSchema.IDSpecifier.bundleID) ?? .orgID(app.bundleID),
                             iconPath: nil,
                             rootResources: ext.resources,
+                            appIconName: nil,
                             entitlementsPath: ext.entitlementsPath
                         )
                     }
@@ -120,9 +124,11 @@ public struct Planner: Sendable {
         matching name: String?,
         type: Plan.ProductType,
         plist: String?,
+        overlayPlists: [String],
         idSpecifier: PackSchema.IDSpecifier,
         iconPath: String?,
         rootResources: [String]?,
+        appIconName: String?,
         entitlementsPath: String?
     ) async throws -> Plan.Product {
         let library = try selectLibrary(
@@ -192,15 +198,8 @@ public struct Planner: Sendable {
             infoPlist["NSExtension"] = [:] as [String: Sendable]
         }
 
-        if let plist {
-            let data = try await Data(reading: URL(fileURLWithPath: plist))
-            let info = try PropertyListSerialization.propertyList(from: data, format: nil)
-            if let info = info as? [String: Sendable] {
-                infoPlist.merge(info, uniquingKeysWith: { $1 })
-            } else {
-                throw StringError("Info.plist has invalid format: expected a dictionary.")
-            }
-        }
+        let plistPaths = [plist].compactMap { $0 } + overlayPlists
+        infoPlist = try await Self.mergingInfoPlists(at: plistPaths, into: infoPlist)
 
         return Plan.Product(
             type: type,
@@ -210,8 +209,25 @@ public struct Planner: Sendable {
             infoPlist: infoPlist,
             resources: resources,
             iconPath: iconPath,
+            appIconName: appIconName,
             entitlementsPath: entitlementsPath
         )
+    }
+
+    static func mergingInfoPlists(
+        at paths: [String],
+        into base: [String: any Sendable]
+    ) async throws -> [String: any Sendable] {
+        var merged = base
+        for path in paths {
+            let data = try await Data(reading: URL(fileURLWithPath: path))
+            let plist = try PropertyListSerialization.propertyList(from: data, format: nil)
+            guard let dictionary = plist as? [String: Sendable] else {
+                throw StringError("Info.plist at '\(path)' has invalid format: expected a dictionary.")
+            }
+            merged.merge(dictionary, uniquingKeysWith: { $1 })
+        }
+        return merged
     }
 
     private func dumpDependencies() async throws -> PackageDependency {
@@ -315,6 +331,7 @@ public struct Plan: Sendable {
         public var infoPlist: [String: any Sendable]
         public var resources: [Resource]
         public var iconPath: String?
+        public var appIconName: String?
         public var entitlementsPath: String?
 
         public var targetName: String {

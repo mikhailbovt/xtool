@@ -147,6 +147,7 @@ let package = Package(
             name: "XToolTests",
             dependencies: [
                 "XToolSupport",
+                "PackLib",
             ]
         ),
         .target(
@@ -168,6 +169,7 @@ let package = Package(
             dependencies: [
                 "XUtils",
                 .product(name: "Yams", package: "Yams"),
+                .product(name: "Subprocess", package: "swift-subprocess"),
                 .product(name: "XcodeGenKit", package: "XcodeGen", condition: .when(platforms: [.macOS])),
             ]
         ),

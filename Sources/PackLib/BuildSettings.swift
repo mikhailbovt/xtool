@@ -14,6 +14,7 @@ public struct BuildSettings: Sendable {
     public let triple: String
     public let sdkOptions: [String]
     public let options: [String]
+    public let darwinSDKMetadata: DarwinSDKMetadata?
 
     public init(
         configuration: BuildConfiguration,
@@ -32,6 +33,7 @@ public struct BuildSettings: Sendable {
         // just works. See:
         // https://github.com/swiftlang/swift-package-manager/pull/6828
         self.sdkOptions = ["--swift-sdk", triple]
+        self.darwinSDKMetadata = try await DarwinSDKMetadata.discover(triple: triple)
     }
 
     #if os(macOS)
