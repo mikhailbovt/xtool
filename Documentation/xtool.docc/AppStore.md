@@ -136,3 +136,64 @@ the key in App Store Connect after the build has finished processing. On POSIX
 systems xtool restricts its local credential directory and file to the current
 user, but the fallback store is not encrypted at rest; prefer a narrowly scoped
 key and do not treat local persistence as a secret manager.
+
+## Use an existing Xcode Cloud workflow
+
+The `xcode-cloud` commands are a separate build-orchestration path. They use the
+official App Store Connect API, but do not create the initial Xcode Cloud
+product, connect its repository, or configure its workflow. Complete that setup
+with Apple first, then authenticate with an App Store Connect API key that can
+access Xcode Cloud:
+
+```bash
+xtool auth login --mode key
+```
+
+Discover the existing product, workflow, repository, and Git reference IDs:
+
+```bash
+xtool xcode-cloud products
+xtool xcode-cloud workflows PRODUCT_ID
+xtool xcode-cloud repositories PRODUCT_ID
+xtool xcode-cloud git-references REPOSITORY_ID
+```
+
+Inspect recent runs, start a build, and follow its status:
+
+```bash
+xtool xcode-cloud builds WORKFLOW_ID
+xtool xcode-cloud start WORKFLOW_ID --git-reference GIT_REFERENCE_ID
+xtool xcode-cloud status BUILD_RUN_ID
+```
+
+Pass `--clean` to `start` when the existing workflow should run without its
+cached build data.
+
+Starting a build is non-idempotent. xtool sends exactly one start POST. If a
+lost response or server error makes the result ambiguous, it does not repeat
+the POST. It compares recent runs and reports matching new manual-run IDs for
+inspection, but never claims that a candidate was created by its request: Apple
+does not accept a caller correlation key, so even one candidate could belong to
+another actor. Inspect `builds` and `status` before deliberately issuing another
+`start` command.
+
+After the run produces artifacts, list and download them by ID:
+
+```bash
+xtool xcode-cloud artifacts BUILD_RUN_ID
+xtool xcode-cloud download ARTIFACT_ID
+xtool xcode-cloud download ARTIFACT_ID --output ./MyApp.xcarchive.zip
+```
+
+Artifact downloads are streamed to disk. Apple's time-limited signed URL is
+never printed. The downloader requires HTTPS, refuses redirects and existing
+output files, enforces Apple's declared size and an 8 GiB safety cap, aborts on
+an overrun, verifies the exact final byte count, and stages the file beside its
+destination before moving it into place. On POSIX systems the staged and final
+files are restricted to the current user. To prevent another local user from
+swapping the verified staging file, POSIX output directories that are writable
+by the group or everyone must have the sticky bit set; standard sticky temporary
+directories such as `/tmp` remain supported.
+
+This workflow starts existing Xcode Cloud builds and retrieves their artifacts.
+It does not submit a build for App Review.
