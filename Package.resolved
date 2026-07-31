@@ -1,5 +1,5 @@
 {
-  "originHash" : "d29a66d45b69b3def457412a00fc7daf0629bbf0e92fc6fcd63d694bc3cf3c99",
+  "originHash" : "9dbc33191450749ba52c3efe6e6020e5628546debc3bb41e4ec9d52a76fe2943",
   "pins" : [
     {
       "identity" : "aexml",
@@ -481,10 +481,9 @@
     {
       "identity" : "zsign",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/xtool-org/zsign",
+      "location" : "https://github.com/mikhailbovt/zsign",
       "state" : {
-        "revision" : "6c4a9f52dd8bf374aa938ef9c17d5f261f2c333a",
-        "version" : "1.7.0"
+        "revision" : "062f72b3c8a91bad2053e9b1fc2008910b4bbb8e"
       }
     }
   ],
