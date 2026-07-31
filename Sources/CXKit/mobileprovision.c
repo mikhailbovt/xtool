@@ -11,6 +11,7 @@
 #include <limits.h>
 #include <openssl/pkcs7.h>
 #include <openssl/bio.h>
+#include <openssl/x509.h>
 #include <openssl/x509_vfy.h>
 #include "apple_root_certificates.h"
 #include "mobileprovision.h"
