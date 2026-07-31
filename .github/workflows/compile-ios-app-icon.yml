@@ -283,34 +283,33 @@ jobs:
           actool_log="${work_dir}/actool.log"
           mkdir -p "$compiled_dir"
 
-          device_args=()
-          bundle_args=()
+          actool_args=(
+            "$ASSET_CATALOG_PATH"
+            --compile "$compiled_dir"
+            --platform iphoneos
+            --minimum-deployment-target "$INPUT_MINIMUM_DEPLOYMENT_TARGET"
+            --app-icon "$INPUT_APP_ICON_NAME"
+            --output-partial-info-plist "$partial_plist"
+            --development-region en
+            --enable-on-demand-resources YES
+            --compress-pngs
+          )
           if [[ -n "$INPUT_BUNDLE_IDENTIFIER" ]]; then
-            bundle_args+=(--bundle-identifier "$INPUT_BUNDLE_IDENTIFIER")
+            actool_args+=(--bundle-identifier "$INPUT_BUNDLE_IDENTIFIER")
           fi
           case "$INPUT_TARGET_DEVICES" in
             iphone)
-              device_args+=(--target-device iphone)
+              actool_args+=(--target-device iphone)
               ;;
             ipad)
-              device_args+=(--target-device ipad)
+              actool_args+=(--target-device ipad)
               ;;
             iphone-and-ipad)
-              device_args+=(--target-device iphone --target-device ipad)
+              actool_args+=(--target-device iphone --target-device ipad)
               ;;
           esac
 
-          xcrun actool "$ASSET_CATALOG_PATH" \
-            --compile "$compiled_dir" \
-            --platform iphoneos \
-            --minimum-deployment-target "$INPUT_MINIMUM_DEPLOYMENT_TARGET" \
-            --app-icon "$INPUT_APP_ICON_NAME" \
-            --output-partial-info-plist "$partial_plist" \
-            --development-region en \
-            --enable-on-demand-resources YES \
-            --compress-pngs \
-            "${bundle_args[@]}" \
-            "${device_args[@]}" 2>&1 | tee "$actool_log"
+          xcrun actool "${actool_args[@]}" 2>&1 | tee "$actool_log"
 
           mv "$partial_plist" "$artifact_dir/asset-info.plist"
           mv "$actool_log" "$artifact_dir/actool.log"
