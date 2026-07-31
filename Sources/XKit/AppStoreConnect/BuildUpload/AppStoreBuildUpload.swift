@@ -169,11 +169,27 @@ public struct AppStoreBuildUploadAPI: Sendable {
     }
 }
 
+public struct AppStoreUploadSource: Sendable, Equatable {
+    public var fileURL: URL
+    public var length: Int64
+
+    public init(fileURL: URL, length: Int64) {
+        self.fileURL = fileURL
+        self.length = length
+    }
+}
+
 public struct AppStorePresignedTransport: Sendable {
-    public var send: @Sendable (_ operation: AppStoreUploadOperation, _ body: Data) async throws -> Void
+    public var send: @Sendable (
+        _ operation: AppStoreUploadOperation,
+        _ source: AppStoreUploadSource
+    ) async throws -> Void
 
     public init(
-        send: @Sendable @escaping (AppStoreUploadOperation, Data) async throws -> Void
+        send: @Sendable @escaping (
+            AppStoreUploadOperation,
+            AppStoreUploadSource
+        ) async throws -> Void
     ) {
         self.send = send
     }
@@ -182,19 +198,31 @@ public struct AppStorePresignedTransport: Sendable {
 public struct AppStoreUploadPollingPolicy: Sendable {
     public var interval: Duration
     public var timeout: Duration
+    public var awaitingUploadGraceObservations: Int
 
-    public init(interval: Duration = .seconds(15), timeout: Duration = .seconds(30 * 60)) {
+    public init(
+        interval: Duration = .seconds(15),
+        timeout: Duration = .seconds(30 * 60),
+        awaitingUploadGraceObservations: Int = 3
+    ) {
         self.interval = interval
         self.timeout = timeout
+        self.awaitingUploadGraceObservations = max(1, awaitingUploadGraceObservations)
     }
 }
 
 public enum AppStoreUploadProgress: Sendable, Equatable {
     case reserving
+    case reserved(uploadID: String)
     case uploading(part: Int, count: Int)
     case committing
     case processing
     case complete(warnings: [AppStoreUploadStateDetail])
+}
+
+public enum AppStoreUploadCancellationResult: Sendable, Equatable {
+    case cancelled
+    case alreadyGone
 }
 
 public enum AppStoreUploadError: Error, LocalizedError, Equatable {
@@ -207,6 +235,8 @@ public enum AppStoreUploadError: Error, LocalizedError, Equatable {
     case partUploadFailed(status: Int)
     case processingFailed(uploadID: String, details: [AppStoreUploadStateDetail])
     case processingTimedOut(uploadID: String)
+    case awaitingUploadStalled(uploadID: String, observations: Int)
+    case cancellationNotAllowed(uploadID: String, state: AppStoreBuildUploadRecord.State)
 
     public var errorDescription: String? {
         switch self {
@@ -228,6 +258,24 @@ public enum AppStoreUploadError: Error, LocalizedError, Equatable {
             "Apple rejected build upload \(uploadID)\(Self.detailSuffix(details.compactMap(Self.format)))."
         case .processingTimedOut(let uploadID):
             "Build upload \(uploadID) is still processing after the configured timeout."
+        case .awaitingUploadStalled(let uploadID, let observations):
+            "Build upload \(uploadID) remained AWAITING_UPLOAD after \(observations) checks. "
+                + "Its file commit was not confirmed; inspect it with "
+                + "`xtool app-store status \(uploadID)` or release it with "
+                + "`xtool app-store cancel \(uploadID)`."
+        case .cancellationNotAllowed(let uploadID, let state):
+            "Build upload \(uploadID) cannot be cancelled while its state is "
+                + "\(Self.describe(state)). Only AWAITING_UPLOAD reservations can be cancelled."
+        }
+    }
+
+    private static func describe(_ state: AppStoreBuildUploadRecord.State) -> String {
+        switch state {
+        case .awaitingUpload: "AWAITING_UPLOAD"
+        case .processing: "PROCESSING"
+        case .failed: "FAILED"
+        case .complete: "COMPLETE"
+        case .unknown(let value): "UNKNOWN (\(sanitize(value)))"
         }
     }
 
@@ -292,6 +340,7 @@ public struct AppStoreBuildUploader: Sendable {
         }
 
         let upload = try await api.createBuildUpload(app.id, info)
+        progress(.reserved(uploadID: upload.id))
         var commitStarted = false
 
         do {
@@ -302,15 +351,29 @@ public struct AppStoreBuildUploader: Sendable {
             for (index, operation) in reservation.operations.enumerated() {
                 try Task.checkCancellation()
                 progress(.uploading(part: index + 1, count: reservation.operations.count))
-                let body = try Self.read(ipa, offset: operation.offset, length: operation.length)
-                try await presignedTransport.send(operation, body)
+                let source = try Self.prepareUploadSource(
+                    ipa,
+                    operation: operation,
+                    fileSize: fileSize
+                )
+                defer { source.removeTemporaryFile() }
+                try await presignedTransport.send(operation, source.uploadSource)
             }
 
             progress(.committing)
             // The PATCH may have reached Apple even if its response is lost. From
             // this point onward deletion is unsafe because it can race a valid commit.
             commitStarted = true
-            try await api.commitFile(reservation.id, checksums)
+            do {
+                try await api.commitFile(reservation.id, checksums)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // The PATCH may have succeeded even when its response was lost.
+                // Reconcile through the build upload instead of deleting or
+                // repeating the complete upload.
+                guard Self.isTransient(error) else { throw error }
+            }
 
             progress(.processing)
             return try await poll(uploadID: upload.id, progress: progress)
@@ -322,28 +385,119 @@ public struct AppStoreBuildUploader: Sendable {
         }
     }
 
+    @discardableResult
+    public func resume(
+        uploadID: String,
+        progress: @Sendable (AppStoreUploadProgress) -> Void = { _ in }
+    ) async throws -> AppStoreBuildUploadRecord {
+        progress(.processing)
+        return try await poll(uploadID: uploadID, progress: progress)
+    }
+
+    @discardableResult
+    public func cancel(uploadID: String) async throws -> AppStoreUploadCancellationResult {
+        let status: AppStoreBuildUploadRecord
+        do {
+            status = try await api.getBuildUpload(uploadID)
+        } catch {
+            if Self.isNotFound(error) { return .alreadyGone }
+            throw error
+        }
+
+        guard status.state == .awaitingUpload else {
+            throw AppStoreUploadError.cancellationNotAllowed(
+                uploadID: uploadID,
+                state: status.state
+            )
+        }
+
+        do {
+            try await api.deleteBuildUpload(uploadID)
+            return .cancelled
+        } catch {
+            if Self.isNotFound(error) { return .alreadyGone }
+            throw error
+        }
+    }
+
     private func poll(
         uploadID: String,
         progress: @Sendable (AppStoreUploadProgress) -> Void
     ) async throws -> AppStoreBuildUploadRecord {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: pollingPolicy.timeout)
+        var consecutiveAwaitingUploadObservations = 0
 
         while clock.now < deadline {
             try Task.checkCancellation()
-            let status = try await api.getBuildUpload(uploadID)
+            let status: AppStoreBuildUploadRecord
+            do {
+                status = try await api.getBuildUpload(uploadID)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard Self.isTransient(error) else { throw error }
+                try await waitForNextPoll(clock: clock, deadline: deadline)
+                continue
+            }
             switch status.state {
             case .complete:
                 progress(.complete(warnings: status.warnings))
                 return status
             case .failed:
-                throw AppStoreUploadError.processingFailed(uploadID: uploadID, details: status.errors)
-            case .awaitingUpload, .processing, .unknown:
-                try await sleep(pollingPolicy.interval)
+                let safeDetails = status.errors.map {
+                    AppStoreUploadStateDetail(
+                        code: $0.code.map(AppStoreUploadError.sanitize),
+                        description: $0.description.map(AppStoreUploadError.sanitize)
+                    )
+                }
+                throw AppStoreUploadError.processingFailed(uploadID: uploadID, details: safeDetails)
+            case .awaitingUpload:
+                consecutiveAwaitingUploadObservations += 1
+                guard consecutiveAwaitingUploadObservations
+                    < pollingPolicy.awaitingUploadGraceObservations
+                else {
+                    throw AppStoreUploadError.awaitingUploadStalled(
+                        uploadID: uploadID,
+                        observations: consecutiveAwaitingUploadObservations
+                    )
+                }
+                try await waitForNextPoll(clock: clock, deadline: deadline)
+            case .processing, .unknown:
+                consecutiveAwaitingUploadObservations = 0
+                try await waitForNextPoll(clock: clock, deadline: deadline)
             }
         }
 
         throw AppStoreUploadError.processingTimedOut(uploadID: uploadID)
+    }
+
+    private func waitForNextPoll(
+        clock: ContinuousClock,
+        deadline: ContinuousClock.Instant
+    ) async throws {
+        let remaining = clock.now.duration(to: deadline)
+        guard remaining > .zero else { return }
+        try await sleep(min(pollingPolicy.interval, remaining))
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        if let error = error as? AppStoreUploadError,
+           case .api(let status, _) = error {
+            return status == 0
+                || status == 408
+                || status == 425
+                || status == 429
+                || (500..<600).contains(status)
+        }
+        return error is URLError
+    }
+
+    private static func isNotFound(_ error: Error) -> Bool {
+        guard let error = error as? AppStoreUploadError,
+              case .api(let status, _) = error
+        else { return false }
+        return status == 404
     }
 
     private static func fileSize(of url: URL) throws -> Int64 {
@@ -391,16 +545,7 @@ public struct AppStoreBuildUploader: Sendable {
                     throw AppStoreUploadError.invalidOperations("duplicate multipart part number \(part)")
                 }
             }
-            for header in operation.headers {
-                guard !header.name.isEmpty,
-                      !header.name.contains("\r"),
-                      !header.name.contains("\n"),
-                      !header.value.contains("\r"),
-                      !header.value.contains("\n")
-                else {
-                    throw AppStoreUploadError.invalidOperations("an operation header contains invalid characters")
-                }
-            }
+            try validate(headers: operation.headers)
             nextOffset = end
         }
 
@@ -409,17 +554,73 @@ public struct AppStoreBuildUploader: Sendable {
         }
     }
 
-    static func read(_ url: URL, offset: Int64, length: Int64) throws -> Data {
-        guard length <= Int.max else {
-            throw AppStoreUploadError.invalidOperations("an upload byte range is too large")
+    private static func validate(headers: [AppStoreUploadHeader]) throws {
+        for header in headers {
+            guard !header.name.isEmpty,
+                  !header.name.contains("\r"),
+                  !header.name.contains("\n"),
+                  !header.value.contains("\r"),
+                  !header.value.contains("\n")
+            else {
+                throw AppStoreUploadError.invalidOperations("an operation header contains invalid characters")
+            }
         }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        try handle.seek(toOffset: UInt64(offset))
-        guard let data = try handle.read(upToCount: Int(length)), data.count == Int(length) else {
-            throw AppStoreUploadError.invalidArtifact("could not read an upload byte range")
+    }
+
+    static let uploadCopyBufferSize = 1024 * 1024
+
+    static func prepareUploadSource(
+        _ url: URL,
+        operation: AppStoreUploadOperation,
+        fileSize: Int64
+    ) throws -> PreparedUploadSource {
+        if operation.offset == 0, operation.length == fileSize {
+            return PreparedUploadSource(
+                uploadSource: .init(fileURL: url, length: operation.length),
+                temporaryFileURL: nil
+            )
         }
-        return data
+
+        let temporaryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xtool-upload-part-\(UUID().uuidString).tmp")
+        #if os(Windows)
+        let temporaryAttributes: [FileAttributeKey: Any]? = nil
+        #else
+        let temporaryAttributes: [FileAttributeKey: Any]? = [.posixPermissions: 0o600]
+        #endif
+        guard FileManager.default.createFile(
+            atPath: temporaryURL.path,
+            contents: nil,
+            attributes: temporaryAttributes
+        ) else {
+            throw AppStoreUploadError.invalidArtifact("could not create a temporary upload range")
+        }
+
+        do {
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            let output = try FileHandle(forWritingTo: temporaryURL)
+            defer { try? output.close() }
+
+            try input.seek(toOffset: UInt64(operation.offset))
+            var remaining = operation.length
+            while remaining > 0 {
+                let requested = Int(min(Int64(uploadCopyBufferSize), remaining))
+                guard let chunk = try input.read(upToCount: requested), !chunk.isEmpty else {
+                    throw AppStoreUploadError.invalidArtifact("could not read an upload byte range")
+                }
+                try output.write(contentsOf: chunk)
+                remaining -= Int64(chunk.count)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw error
+        }
+
+        return PreparedUploadSource(
+            uploadSource: .init(fileURL: temporaryURL, length: operation.length),
+            temporaryFileURL: temporaryURL
+        )
     }
 
     static func checksums(of url: URL) throws -> AppStoreUploadChecksums {
@@ -432,6 +633,16 @@ public struct AppStoreBuildUploader: Sendable {
         }
 
         return AppStoreUploadChecksums(sha256: sha256.finalize().hexString)
+    }
+}
+
+struct PreparedUploadSource {
+    var uploadSource: AppStoreUploadSource
+    var temporaryFileURL: URL?
+
+    func removeTemporaryFile() {
+        guard let temporaryFileURL else { return }
+        try? FileManager.default.removeItem(at: temporaryFileURL)
     }
 }
 

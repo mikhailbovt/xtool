@@ -1,6 +1,9 @@
 import Foundation
+import Dependencies
 import Testing
+import XKit
 @testable import PackLib
+@testable import XToolSupport
 
 @Test func darwinSDKMetadataReadsShippedFactsAndOrigin() throws {
     let fixture = try SDKFixture()
@@ -91,6 +94,75 @@ import Testing
     #expect(report.warnings.contains { $0.code == "signing.profile-missing" })
 }
 
+@Test func appStoreUploadValidatorRequiresSigningArtifacts() throws {
+    let app = try makeAppFixture(
+        machOSDK: (26, 5, 0),
+        plistSDK: "26.5",
+        plistMinimumOS: "17.0",
+        includeAssets: true
+    )
+    defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+
+    var report = AppStoreBundleValidator.validate(appAt: app, mode: .upload)
+    #expect(report.errors.contains { $0.code == "signing.profile-missing" })
+    #expect(report.errors.contains { $0.code == "signing.code-resources-missing" })
+
+    try Data("profile".utf8).write(to: app.appendingPathComponent("embedded.mobileprovision"))
+    let signatureDirectory = app.appendingPathComponent("_CodeSignature", isDirectory: true)
+    try FileManager.default.createDirectory(at: signatureDirectory, withIntermediateDirectories: true)
+    try Data("resources".utf8).write(to: signatureDirectory.appendingPathComponent("CodeResources"))
+
+    report = AppStoreBundleValidator.validate(appAt: app, mode: .upload)
+    #expect(report.isValid)
+}
+
+@Test func appStoreArtifactValidatorExtractsExactlyOneApplication() async throws {
+    let app = try makeAppFixture(
+        machOSDK: (26, 5, 0),
+        plistSDK: "26.5",
+        plistMinimumOS: "17.0",
+        includeAssets: true
+    )
+    let root = app.deletingLastPathComponent()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try addSigningArtifacts(to: app)
+
+    let ipa = root.appendingPathComponent("Fixture.ipa")
+    try Data("fixture archive".utf8).write(to: ipa)
+
+    let report = try await withDependencies {
+        $0.zipCompressor = ZIPCompressor(
+            compress: { directory, _ in directory },
+            decompress: { _, destination, _ in
+                let payload = destination.appendingPathComponent("Payload", isDirectory: true)
+                try FileManager.default.createDirectory(at: payload, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(
+                    at: app,
+                    to: payload.appendingPathComponent(app.lastPathComponent, isDirectory: true)
+                )
+            }
+        )
+    } operation: {
+        try await AppStoreArtifactValidator.validate(artifactAt: ipa, mode: .bundle)
+    }
+
+    #expect(report.isValid)
+}
+
+@Test func appStoreArtifactValidatorRejectsMalformedEmbeddedProfile() async throws {
+    let app = try makeAppFixture(
+        machOSDK: (26, 5, 0),
+        plistSDK: "26.5",
+        plistMinimumOS: "17.0",
+        includeAssets: true
+    )
+    defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+    try addSigningArtifacts(to: app)
+
+    let report = try await AppStoreArtifactValidator.validate(artifactAt: app)
+    #expect(report.errors.contains { $0.code == "signing.profile-malformed" })
+}
+
 @Test func appStoreValidatorRejectsMissingAssetsAndIncorrectSDKStamp() throws {
     let app = try makeAppFixture(
         machOSDK: (17, 0, 0),
@@ -164,8 +236,12 @@ private func makeAppFixture(
         "CFBundlePackageType": "APPL",
         "CFBundleIdentifier": "com.example.fixture",
         "CFBundleExecutable": "Fixture",
+        "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "1.0.0",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "CFBundleIconName": "AppIcon",
+        "LSRequiresIPhoneOS": true,
+        "UIDeviceFamily": [1, 2],
         "MinimumOSVersion": plistMinimumOS,
         "DTPlatformName": "iphoneos",
         "DTPlatformVersion": plistSDK,
@@ -181,6 +257,13 @@ private func makeAppFixture(
         try Data("BOMStore-fixture".utf8).write(to: app.appendingPathComponent("Assets.car"))
     }
     return app
+}
+
+private func addSigningArtifacts(to app: URL) throws {
+    try Data("profile".utf8).write(to: app.appendingPathComponent("embedded.mobileprovision"))
+    let signatureDirectory = app.appendingPathComponent("_CodeSignature", isDirectory: true)
+    try FileManager.default.createDirectory(at: signatureDirectory, withIntermediateDirectories: true)
+    try Data("resources".utf8).write(to: signatureDirectory.appendingPathComponent("CodeResources"))
 }
 
 private func makeMachO(

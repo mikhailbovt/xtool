@@ -3,7 +3,7 @@ import XKit
 
 enum AppStoreSigningError: LocalizedError, Equatable {
   case invalidAppBundle(String)
-  case nestedAppExtension(String)
+  case nestedBundle(String)
   case invalidCertificate(String)
   case invalidPrivateKey(String)
   case invalidProfile(String)
@@ -19,9 +19,9 @@ enum AppStoreSigningError: LocalizedError, Equatable {
     switch self {
     case .invalidAppBundle(let reason):
       "Invalid app bundle: \(reason)"
-    case .nestedAppExtension(let path):
+    case .nestedBundle(let path):
       """
-      App Store signing does not yet support nested app extensions. \
+      App Store signing does not yet support nested app, App Clip, or extension bundles. \
       A separate profile and entitlement mapping is required for '\(path)'.
       """
     case .invalidCertificate(let reason):
@@ -64,6 +64,8 @@ struct ValidatedAppStoreSigningMaterial: Sendable {
 }
 
 enum AppStoreSigningPreflight {
+  // App Store signing is a fail-fast sequence of independent trust and entitlement checks.
+  // swiftlint:disable:next cyclomatic_complexity
   static func validate(
     app: URL,
     certificate: Certificate,
@@ -71,7 +73,7 @@ enum AppStoreSigningPreflight {
     profile: Mobileprovision.Digest,
     now: Date = Date()
   ) throws -> ValidatedAppStoreSigningMaterial {
-    try rejectNestedAppExtensions(in: app)
+    try rejectNestedBundles(in: app)
     let bundleIdentifier = try appBundleIdentifier(at: app)
 
     guard certificate.isValid(at: now) else {
@@ -213,21 +215,33 @@ enum AppStoreSigningPreflight {
     return identifier
   }
 
-  private static func rejectNestedAppExtensions(in app: URL) throws {
+  private static func rejectNestedBundles(in app: URL) throws {
     guard
       let enumerator = FileManager.default.enumerator(
         at: app,
-        includingPropertiesForKeys: nil,
+        includingPropertiesForKeys: [.isDirectoryKey],
         options: [.skipsHiddenFiles]
       )
     else {
       throw AppStoreSigningError.invalidAppBundle("the bundle could not be enumerated")
     }
 
-    for case let child as URL in enumerator where child.pathExtension == "appex" {
-      throw AppStoreSigningError.nestedAppExtension(
-        child.path.replacingOccurrences(of: app.path + "/", with: "")
-      )
+    for case let child as URL in enumerator {
+      guard ["app", "appex"].contains(child.pathExtension.lowercased()) else { continue }
+      do {
+        guard try child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+          continue
+        }
+        throw AppStoreSigningError.nestedBundle(
+          child.path.replacingOccurrences(of: app.path + "/", with: "")
+        )
+      } catch let error as AppStoreSigningError {
+        throw error
+      } catch {
+        throw AppStoreSigningError.invalidAppBundle(
+          "nested bundle metadata could not be read"
+        )
+      }
     }
   }
 
@@ -271,7 +285,11 @@ struct AppStoreSigningOperation: Sendable {
     let profile: Mobileprovision.Digest
     do {
       profileData = try Data(contentsOf: input.profileURL)
-      profile = try Mobileprovision(data: profileData).digest()
+      profile = try Mobileprovision(data: profileData).verifiedDigest()
+    } catch Mobileprovision.Error.untrustedProfile {
+      throw AppStoreSigningError.invalidProfile(
+        "the CMS signature is not from Apple's provisioning service"
+      )
     } catch {
       throw AppStoreSigningError.invalidProfile(
         "the mobileprovision file could not be decoded (\(error.localizedDescription))"

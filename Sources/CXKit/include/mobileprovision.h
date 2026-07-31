@@ -10,7 +10,6 @@
 #define mobileprovision_h
 
 #include <stdio.h>
-#include "keypair.h"
 
 #pragma clang assume_nonnull begin
 
@@ -28,7 +27,24 @@ void mobileprovision_free(mobileprovision_t profile);
 
 void * _Nullable mobileprovision_copy_data(mobileprovision_t profile, size_t *len);
 
-const void * _Nullable mobileprovision_get_digest(mobileprovision_t profile, size_t *len);
+/// Returns an owned copy of the embedded plist without authenticating the CMS
+/// signer. The caller owns `data` and must release it with free.
+int mobileprovision_copy_digest(
+    mobileprovision_t profile,
+    void * _Nullable * _Nonnull data,
+    size_t * _Nonnull len
+);
+
+/// Verifies the CMS signature and certificate chain against Apple's pinned
+/// private PKI roots and dedicated provisioning-profile signer identity, then
+/// returns an owned copy of the embedded plist.
+/// Returns 1 on success, 0 when verification fails, and -1 for malformed input
+/// or allocation failure. The caller owns `data` and must release it with free.
+int mobileprovision_copy_verified_digest(
+    mobileprovision_t profile,
+    void * _Nullable * _Nonnull data,
+    size_t * _Nonnull len
+);
 
 #pragma clang assume_nonnull end
 

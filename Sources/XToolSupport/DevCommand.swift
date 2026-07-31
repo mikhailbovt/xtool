@@ -226,6 +226,11 @@ struct DevBuildCommand: AsyncParsableCommand {
 
         if let appStoreSigningInput {
             try await AppStoreSigningOperation(input: appStoreSigningInput).sign(app: url)
+            let report = AppStoreBundleValidator.validate(appAt: url, mode: .upload)
+            AppStoreArtifactValidator.printReport(report)
+            guard report.isValid else {
+                throw AppStoreArtifactValidationError.validationFailed(report.errors.count)
+            }
         }
 
         let finalURL: URL

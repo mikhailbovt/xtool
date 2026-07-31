@@ -99,12 +99,24 @@ public struct DirectoryStorage: KeyValueStorage {
 
     public func setData(_ data: Data?, forKey key: String) throws {
         let url = url(for: key)
-        if !FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let parent = url.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: parent.path) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         }
+
+        #if !os(Windows)
+        // Auth state can contain an App Store Connect private key. Restrict the
+        // containing directory before writing so the atomic temporary file is
+        // never exposed through a world-readable directory.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        #endif
+
         if let data = data {
-            try data.write(to: url)
-        } else {
+            try data.write(to: url, options: .atomic)
+            #if !os(Windows)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            #endif
+        } else if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }
     }

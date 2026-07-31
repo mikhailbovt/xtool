@@ -31,7 +31,14 @@ public extension AppStorePresignedTransport {
             delegate: AppStoreNoRedirectDelegate(),
             delegateQueue: nil
         )
-        return Self { operation, body in
+        return Self { operation, source in
+            let values = try source.fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true,
+                  let fileSize = values.fileSize,
+                  Int64(fileSize) == source.length
+            else {
+                throw AppStoreUploadError.invalidArtifact("an upload source changed before transfer")
+            }
             var request = URLRequest(url: operation.url)
             request.httpMethod = operation.method
             for header in operation.headers {
@@ -43,7 +50,7 @@ public extension AppStorePresignedTransport {
             // replay the capability-bearing request body to another origin.
             let response: URLResponse
             do {
-                (_, response) = try await session.upload(for: request, from: body)
+                (_, response) = try await session.upload(for: request, fromFile: source.fileURL)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -209,9 +216,9 @@ private actor AppStoreConnectBuildUploadClient {
         guard (200..<300).contains(response.status.code) else {
             let error = try? JSONDecoder().decode(APIErrorResponse.self, from: responseBody)
             let details = error?.errors.map { item in
-                [item.code, item.title, item.detail]
+                AppStoreUploadError.sanitize([item.code, item.title, item.detail]
                     .compactMap { $0 }
-                    .joined(separator: ": ")
+                    .joined(separator: ": "))
             } ?? []
             throw AppStoreUploadError.api(status: response.status.code, details: details)
         }

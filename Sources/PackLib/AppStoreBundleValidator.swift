@@ -35,6 +35,13 @@ public struct AppStoreValidationReport: Sendable {
     public var isValid: Bool { errors.isEmpty }
 }
 
+public enum AppStoreValidationMode: Sendable {
+    /// Validate the portable bundle shape before distribution signing.
+    case bundle
+    /// Validate a signed bundle immediately before an App Store upload.
+    case upload
+}
+
 /// Performs deterministic checks that catch common differences between a
 /// device-installable xtool bundle and an App Store-shaped bundle.
 ///
@@ -42,7 +49,12 @@ public struct AppStoreValidationReport: Sendable {
 /// validation. It catches defects locally before a potentially expensive
 /// upload, while App Store Connect remains the final authority.
 public enum AppStoreBundleValidator {
-    public static func validate(appAt appURL: URL) -> AppStoreValidationReport {
+    // The validator intentionally aggregates independent bundle checks into one deterministic report.
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
+    public static func validate(
+        appAt appURL: URL,
+        mode: AppStoreValidationMode = .bundle
+    ) -> AppStoreValidationReport {
         var issues: [AppStoreValidationIssue] = []
 
         func issue(_ severity: AppStoreValidationIssue.Severity, _ code: String, _ message: String) {
@@ -116,6 +128,22 @@ public enum AppStoreBundleValidator {
             issue(.error, "plist.minimum-os", "MinimumOSVersion is missing.")
         }
 
+        for key in ["CFBundleVersion", "CFBundleShortVersionString"] where string(key) == nil {
+            issue(.error, "plist.\(key)", "\(key) is missing from Info.plist.")
+        }
+
+        if info["LSRequiresIPhoneOS"] as? Bool != true {
+            issue(.error, "plist.requires-iphone-os", "LSRequiresIPhoneOS must be true.")
+        }
+
+        if let deviceFamilies = info["UIDeviceFamily"] as? [Int] {
+            if deviceFamilies.isEmpty || !deviceFamilies.allSatisfy({ $0 == 1 || $0 == 2 }) {
+                issue(.error, "plist.device-family", "UIDeviceFamily must contain iPhone (1), iPad (2), or both.")
+            }
+        } else {
+            issue(.error, "plist.device-family", "UIDeviceFamily is missing or malformed.")
+        }
+
         if string("CFBundleIconName") == nil {
             issue(
                 .error,
@@ -127,8 +155,7 @@ public enum AppStoreBundleValidator {
         let assetsURL = appURL.appendingPathComponent("Assets.car")
         if let attributes = try? FileManager.default.attributesOfItem(atPath: assetsURL.path),
            let size = attributes[.size] as? NSNumber,
-           size.intValue > 0
-        {
+           size.intValue > 0 {
             // Presence is the only portable check. Assets.car is a private
             // CoreUI format; Apple's tools perform authoritative validation.
         } else {
@@ -161,12 +188,32 @@ public enum AppStoreBundleValidator {
             )
         }
 
-        if !FileManager.default.fileExists(atPath: appURL.appendingPathComponent("embedded.mobileprovision").path) {
-            issue(
-                .warning,
-                "signing.profile-missing",
-                "embedded.mobileprovision is missing; validate again after distribution signing."
-            )
+        let embeddedProfile = appURL.appendingPathComponent("embedded.mobileprovision")
+        let signatureResources = appURL.appendingPathComponent("_CodeSignature/CodeResources")
+        switch mode {
+        case .bundle:
+            if !isNonEmptyFile(embeddedProfile) {
+                issue(
+                    .warning,
+                    "signing.profile-missing",
+                    "embedded.mobileprovision is missing; validate again after distribution signing."
+                )
+            }
+        case .upload:
+            if !isNonEmptyFile(embeddedProfile) {
+                issue(
+                    .error,
+                    "signing.profile-missing",
+                    "A signed App Store bundle must contain a non-empty embedded.mobileprovision."
+                )
+            }
+            if !isNonEmptyFile(signatureResources) {
+                issue(
+                    .error,
+                    "signing.code-resources-missing",
+                    "A signed App Store bundle must contain non-empty _CodeSignature/CodeResources."
+                )
+            }
         }
 
         if let executableURL, FileManager.default.fileExists(atPath: executableURL.path) {
@@ -184,8 +231,7 @@ public enum AppStoreBundleValidator {
                         )
                     }
                     if let plistSDK = string("DTPlatformVersion"),
-                       normalizedVersion(plistSDK) != normalizedVersion(version.sdk)
-                    {
+                       normalizedVersion(plistSDK) != normalizedVersion(version.sdk) {
                         issue(
                             .error,
                             "macho.sdk-mismatch",
@@ -193,8 +239,7 @@ public enum AppStoreBundleValidator {
                         )
                     }
                     if let plistMinimumOS = string("MinimumOSVersion"),
-                       normalizedVersion(plistMinimumOS) != normalizedVersion(version.minimumOS)
-                    {
+                       normalizedVersion(plistMinimumOS) != normalizedVersion(version.minimumOS) {
                         issue(
                             .error,
                             "macho.minimum-os-mismatch",
@@ -220,6 +265,17 @@ public enum AppStoreBundleValidator {
         }
         while values.count < 3 { values.append(0) }
         return values
+    }
+
+    private static func isNonEmptyFile(_ url: URL) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let type = attributes[.type] as? FileAttributeType,
+              type == .typeRegular,
+              let size = attributes[.size] as? NSNumber
+        else {
+            return false
+        }
+        return size.intValue > 0
     }
 }
 
@@ -280,10 +336,15 @@ public enum MachOBuildVersionReader {
             } else {
                 UInt64(try uint32(data, at: base + 12, endian: .big))
             }
-            guard offset <= UInt64(Int.max), size <= UInt64(Int.max), offset + size <= UInt64(data.count) else {
+            let (endOffset, overflow) = offset.addingReportingOverflow(size)
+            guard !overflow,
+                  offset <= UInt64(Int.max),
+                  size <= UInt64(Int.max),
+                  endOffset <= UInt64(data.count)
+            else {
                 throw MachOReadError.truncated
             }
-            let slice = data.subdata(in: Int(offset)..<Int(offset + size))
+            let slice = data.subdata(in: Int(offset)..<Int(endOffset))
             guard let version = try readThin(slice) else {
                 throw MachOReadError.missingBuildVersionInSlice(index)
             }

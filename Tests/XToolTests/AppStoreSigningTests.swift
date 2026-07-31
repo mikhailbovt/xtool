@@ -56,6 +56,39 @@ private let distributionPrivateKeyBase64 = """
   cUJaTUd0SWFxSyticWZXdkp0MTFxQzg9Ci0tLS0tRU5EIFBSSVZBVEUgS0VZLS0tLS0K
   """
 
+// A syntactically valid CMS envelope signed by an unrelated self-signed root.
+// It must never be accepted as an Apple-issued provisioning profile.
+private let forgedProvisioningProfileBase64 = """
+  MIIGKwYJKoZIhvcNAQcCoIIGHDCCBhgCAQExDTALBglghkgBZQMEAgEwgYUGCSqGSIb3DQEHAaB4
+  BHY8P3htbCB2ZXJzaW9uPSIxLjAiIGVuY29kaW5nPSJVVEYtOCI/PjxwbGlzdCB2ZXJzaW9uPSIx
+  LjAiPjxkaWN0PjxrZXk+TmFtZTwva2V5PjxzdHJpbmc+Rm9yZ2VkPC9zdHJpbmc+PC9kaWN0Pjwv
+  cGxpc3Q+oIIDKzCCAycwggIPoAMCAQICFAjOlsRkukUxsyTRhRCOYYl+lv0TMA0GCSqGSIb3DQEB
+  CwUAMCMxITAfBgNVBAMMGFVudHJ1c3RlZC1Qcm9maWxlLVNpZ25lcjAeFw0yNjA3MzEwNTM4MDFa
+  Fw0zNjA3MjgwNTM4MDFaMCMxITAfBgNVBAMMGFVudHJ1c3RlZC1Qcm9maWxlLVNpZ25lcjCCASIw
+  DQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBANhR3GMCUMTHhGveWH51XGrX7Isuv+KwVkP1yOX4
+  avhtAcjXYrfL5XftQup03vwhU2n3YqgA+BOli9K9jNpAou3c4HoaFQt2BaSrC/UYCbAYDkT00HPv
+  QvNryABTGIVZ971rhnbPqO9cOjDEVrAzjfeDq7Q2REH/IgumoxLxGhhqcaoiQH7QfyZkTOi0F69p
+  Gnejaon5KQiiE8VDaT60/FD0GJtX3jkkiBc9mmFRyXN8vKE7Q8C4tqtgJBRHh6M5E0c5MFRqhbIE
+  4uQyIzOoXsqjzH1owPcgYfDI7KxWAPT+bkrnO1AU0KC9nP2vfHAsUw8PBfoy3aHdjCcRNmGiVpkC
+  AwEAAaNTMFEwHQYDVR0OBBYEFPfreA3sCJkxOT8wHIlNbL6fjXsJMB8GA1UdIwQYMBaAFPfreA3s
+  CJkxOT8wHIlNbL6fjXsJMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAIr0dhPr
+  HgNkdC5WZ1pT1/jvzquG+w3V0xAVKOjc4U8l2b4I8GQRw5zXfMC2H1H+5xdHNheDZsh0rT3NeGbS
+  S9iH8sLJls8tIFs+pBmlRoXcW3AgQG1vNiAA+LSeaFK/S1td4fjzts1dRhPqvwr2OLmpFnqkHUPa
+  CKdyZQObZrC4S65M3QBuG1O9wu49zEHhi+YlXJcnZQq3xsplwyKaPWAObSPz+CgiAgJ0skL4BK6j
+  UWiTZTTttV3PV6gqnTGPhqSI3nv1rBdYzIyAeBxeT/ICVA34y6b3yFfpue4TOfiopb5ESF5YPdQM
+  zWETOmneTn3x10Qgmypi+VVEij78LX4xggJLMIICRwIBATA7MCMxITAfBgNVBAMMGFVudHJ1c3Rl
+  ZC1Qcm9maWxlLVNpZ25lcgIUCM6WxGS6RTGzJNGFEI5hiX6W/RMwCwYJYIZIAWUDBAIBoIHkMBgG
+  CSqGSIb3DQEJAzELBgkqhkiG9w0BBwEwHAYJKoZIhvcNAQkFMQ8XDTI2MDczMTA1MzgwMVowLwYJ
+  KoZIhvcNAQkEMSIEIG4WZzc4/pglwRjwgI8/No4YepozKPzgNR4xk9LHe6coMHkGCSqGSIb3DQEJ
+  DzFsMGowCwYJYIZIAWUDBAEqMAsGCWCGSAFlAwQBFjALBglghkgBZQMEAQIwCgYIKoZIhvcNAwcw
+  DgYIKoZIhvcNAwICAgCAMA0GCCqGSIb3DQMCAgFAMAcGBSsOAwIHMA0GCCqGSIb3DQMCAgEoMA0G
+  CSqGSIb3DQEBAQUABIIBAAKvjBTvi90x5Td7OHad2bQpi5yyOKprURUF7JGQG6KBaeGXeGl35YMu
+  7VS3w9XU/s/q+y6LuvWBdC7I3Q/KGsfzOUXBPiUhXWfDBghl2sRLU3cYdWunCXTA9BoxT1Y7mzAn
+  GXbJfvVYGaDivDsplOvGtfjaAjWD0XGYYbFkHurJnQizQABuCvky9J6n3W+mk3B9h+l3gHstdBF6
+  O+0o8EL2U3M503Jnjefzc2McpO1wh4gI4c0oFnt8eaMscxTlz/yxK72SbwBG2ElJGoo19Nv6j6P7
+  8ImBvFbmVG95v2fCtYpMn7cPJdb3e+aCQ03eUvc7RtS1Xdvl0/mc4DWSxzY=
+  """
+
 private let teamIdentifier = "TEAMID1234"
 private let bundleIdentifier = "com.example.forma"
 private let validationDate = Date(timeIntervalSince1970: 1_800_000_000)
@@ -115,7 +148,7 @@ private func makeProfile(
 }
 
 private func withTestApp(
-  nestedExtension: Bool = false,
+  nestedBundle: String? = nil,
   _ body: (URL) throws -> Void
 ) throws {
   let app = FileManager.default.temporaryDirectory
@@ -131,9 +164,9 @@ private func withTestApp(
   )
   try info.write(to: app.appendingPathComponent("Info.plist"))
 
-  if nestedExtension {
+  if let nestedBundle {
     try FileManager.default.createDirectory(
-      at: app.appendingPathComponent("PlugIns/Widget.appex", isDirectory: true),
+      at: app.appendingPathComponent(nestedBundle, isDirectory: true),
       withIntermediateDirectories: true
     )
   }
@@ -282,20 +315,50 @@ private func withTestApp(
   }
 }
 
-@Test func appStorePreflightRejectsNestedAppExtension() throws {
+@Test func appStorePreflightRejectsNestedBundles() throws {
   let certificate = try makeCertificate()
   let profile = try makeProfile(certificate: certificate)
 
-  try withTestApp(nestedExtension: true) { app in
-    #expect(throws: AppStoreSigningError.nestedAppExtension("PlugIns/Widget.appex")) {
-      try AppStoreSigningPreflight.validate(
-        app: app,
-        certificate: certificate,
-        privateKey: makePrivateKey(),
-        profile: profile,
-        now: validationDate
-      )
+  for nestedBundle in ["PlugIns/Widget.appex", "AppClips/Example.app"] {
+    try withTestApp(nestedBundle: nestedBundle) { app in
+      #expect(throws: AppStoreSigningError.nestedBundle(nestedBundle)) {
+        try AppStoreSigningPreflight.validate(
+          app: app,
+          certificate: certificate,
+          privateKey: makePrivateKey(),
+          profile: profile,
+          now: validationDate
+        )
+      }
     }
+  }
+}
+
+@Test func mobileprovisionRejectsCMSOutsideAppleTrustChain() throws {
+  let profile = try Mobileprovision(data: decodeBase64(forgedProvisioningProfileBase64))
+  #expect(throws: Mobileprovision.Error.untrustedProfile) {
+    try profile.verifiedDigest()
+  }
+}
+
+@Test func appStorePreflightIgnoresRegularFilesWithBundleExtensions() throws {
+  let certificate = try makeCertificate()
+  let profile = try makeProfile(certificate: certificate)
+
+  try withTestApp { app in
+    let directory = app.appendingPathComponent("Resources", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try Data("not a nested bundle".utf8).write(
+      to: directory.appendingPathComponent("Example.app")
+    )
+
+    _ = try AppStoreSigningPreflight.validate(
+      app: app,
+      certificate: certificate,
+      privateKey: makePrivateKey(),
+      profile: profile,
+      now: validationDate
+    )
   }
 }
 

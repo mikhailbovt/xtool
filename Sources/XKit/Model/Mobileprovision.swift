@@ -11,8 +11,9 @@ import CXKit
 
 public final class Mobileprovision: @unchecked Sendable {
 
-    public enum Error: Swift.Error {
+    public enum Error: Swift.Error, Equatable {
         case invalidProfile
+        case untrustedProfile
     }
 
     public struct Digest: Decodable {
@@ -91,14 +92,27 @@ public final class Mobileprovision: @unchecked Sendable {
     }
 
     public func digest() throws -> Digest {
+        try decodeDigest(using: mobileprovision_copy_digest)
+    }
+
+    public func verifiedDigest() throws -> Digest {
+        try decodeDigest(using: mobileprovision_copy_verified_digest)
+    }
+
+    private func decodeDigest(
+        using copy: (mobileprovision_t, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int>) -> Int32
+    ) throws -> Digest {
         var len = 0
-        guard let ptr = mobileprovision_get_digest(raw, &len), len > 0 else {
+        var ptr: UnsafeMutableRawPointer?
+        let result = copy(raw, &ptr, &len)
+        guard result == 1, let ptr, len > 0 else {
+            if result == 0 { throw Error.untrustedProfile }
             throw Error.invalidProfile
         }
         let data = Data(
-            bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr),
+            bytesNoCopy: ptr,
             count: len,
-            deallocator: .none
+            deallocator: .free
         )
         return try PropertyListDecoder().decode(Digest.self, from: data)
     }

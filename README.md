@@ -12,6 +12,17 @@ xtool is a cross-platform (Linux/WSL/macOS) tool that replicates Xcode functiona
 
 ✅ Interact with Apple Developer Services programmatically
 
+### Experimental App Store workflow
+
+This fork can create an explicitly distribution-signed IPA, run deterministic
+local App Store preflight checks, and upload the build through Apple's Build
+Uploads API. It does not pretend that a device-installable IPA is automatically
+store-ready: compiled Xcode assets, truthful SDK metadata, matching distribution
+credentials, and Apple's own processing are still required.
+
+See [Build and upload to App Store Connect](Documentation/xtool.docc/AppStore.md)
+for the complete workflow and current limitations.
+
 ## Getting Started
 
 1. Follow the guide to install `xtool`
